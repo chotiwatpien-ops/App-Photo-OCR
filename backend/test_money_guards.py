@@ -82,8 +82,10 @@ check("ส่วนต่างที่ไม่มีพยานที่ส�
 t = read(job2, "witness-left.jpg", net_earnings=57, base_fare=48, net_earnings_left_panel=57)
 check("จอซ้ายพิมพ์ net เท่ากัน: เติมแล้วผ่านเองได้", t["turbo"] == 9 and t["check_status"] == "pass", t["check_status"])
 t = read(job2, "witness-fare.jpg", net_earnings=57, base_fare=48, passenger_total=71, grab_commission=14)
-check("ค่าโดยสาร − ส่วนแบ่ง Grab = net: เติมแล้วผ่านเองได้", t["turbo"] == 9 and t["check_status"] == "pass",
-      t["check_status"])
+# W46–W48: 51 of 51 real folded turbos had fare − Grab's cut = base; fare − cut = net was only ever
+# an event fee or a taxi booking fee paid inside the fare, so it no longer stands witness
+check("ค่าโดยสาร − ส่วนแบ่ง Grab = net (ส่วนต่างอยู่ในค่าโดยสาร): ไม่เติม Turbo และรอคนดู",
+      not t["turbo"] and t["check_status"] != "pass", (t["turbo"], t["check_status"]))
 
 tid = db.create_trip(job2, "old.jpg", None, "image/jpeg")
 db.update_trip(tid, {"status": "done", "check_status": "fail", "net_earnings": 57, "base_fare": 48,
@@ -204,9 +206,9 @@ check("คุณได้รับเท่ากับค่ารอบทั�
       same_as_base["check_status"] != "pass" and pipeline.HALVES_DISAGREE in (same_as_base["note"] or ""),
       (same_as_base["check_status"], same_as_base["note"]))
 hidden = stitched(net_earnings=57, base_fare=48, passenger_total=71, grab_commission=14)
-check("turbo ที่เติมเอง โดยมีแต่ค่าโดยสาร − ค่าบริการ Grab ของครึ่งล่างยืนยัน (57 แต่ค่ารอบ 48): บนรูปที่ต่อมา ไม่ผ่านเอง",
-      hidden["turbo"] == 9 and hidden["check_status"] != "pass"
-      and pipeline.HALVES_DISAGREE in (hidden["note"] or "") and "เติม Turbo" in hidden["note"],
+check("ส่วนต่างที่อยู่ในค่าโดยสารของครึ่งล่าง (57 แต่ค่ารอบ 48): บนรูปที่ต่อมา ไม่เติม Turbo และไม่ผ่านเอง",
+      not hidden["turbo"] and hidden["check_status"] != "pass"
+      and pipeline.HALVES_DISAGREE in (hidden["note"] or "") and "ไม่ใช่ Turbo" in hidden["note"],
       (hidden["turbo"], hidden["check_status"], hidden["note"]))
 
 db.auto_approve_job(j11)

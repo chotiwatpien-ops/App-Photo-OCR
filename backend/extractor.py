@@ -110,7 +110,8 @@ SCHEMA = types.Schema(
             type=types.Type.NUMBER, nullable=True,
             description="'เงินคืนค่าโดยสาร' amount if shown anywhere on either screen. Null if not shown.",
         ),
-        "bonus": types.Schema(type=types.Type.NUMBER, description="โบนัส if shown, else 0."),
+        "bonus": types.Schema(type=types.Type.NUMBER, description="โบนัส if shown, else 0. Never the special-event fee (see event_fee)."),
+        "event_fee": types.Schema(type=types.Type.NUMBER, description="'ค่าธรรมเนียมอีเวนท์พิเศษ' / 'ค่าธรรมเนียมอีเวนท์พิเศษ (สุทธิ)' in the driver's income, as a positive number. 0 if not shown. Report it here only, never in bonus or turbo."),
         "tip": types.Schema(type=types.Type.NUMBER, description="'ค่าทิป' inside the 'รายได้เพิ่มเติมที่ไม่หักค่าธรรมเนียม' section (driver's tip income). 0 if not shown. Ignore the negative 'ค่าทิป' line in the passenger section."),
         "intl_fee": types.Schema(type=types.Type.NUMBER, description="'ค่าธุรกรรมต่างประเทศ' line in the passenger fare breakdown, as an absolute number (e.g. -1 -> 1). 0 if not shown."),
         "turbo": types.Schema(type=types.Type.NUMBER, description="Turbo / เทอร์โบ incentive if shown, else 0."),
@@ -200,6 +201,7 @@ Extract the trip data into the JSON schema. Rules:
   Read the chip text exactly as printed; never guess CASH as a default.
 - 'ค่าทิป' in the driver's extra-income section is income (tip); 'รวมรายได้เพิ่มเติมที่ไม่หักค่าธรรมเนียม'
   = bonus + turbo + tip. The driver's 'คุณได้รับ' = ค่าโดยสารพื้นฐาน + that extra income.
+- 'ค่าธรรมเนียมอีเวนท์พิเศษ' is event_fee, not bonus and not turbo, wherever it is printed.
 - distance_km is printed at the TOP-LEFT of the route panel, above the pickup point
   (e.g. '10.79 km' or '4.73 กม.'). It is never 0 — if you can't see it, look again at
   the very top-left corner of the image.

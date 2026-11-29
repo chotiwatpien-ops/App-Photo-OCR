@@ -494,6 +494,37 @@ HALVES_DISAGREE = "ไม่ตรงกับรูปบน — ดูรู�
 STITCHED_NAME = re.compile(r"_[0-9A-Za-z]+\+[0-9A-Za-z]+_฿")
 
 
+# 'ค่าธรรมเนียมอีเวนท์พิเศษ (สุทธิ)', ฿20 on a car and ฿5 on a bike, goes in the Bonus column: the
+# customer, 2026-11-29, "ใส่ช่องเดิม ไม่ต้องทำช่องใหม่". The note keeps the amount, so the fee can
+# still be told apart from an incentive without a column of its own.
+EVENT_NOTE = "ค่าอีเวนท์พิเศษ {:g} บาท ลงช่อง Bonus"
+_EVENT_RE = re.compile(r"ค่าอีเวนท์พิเศษ (\d+(?:\.\d+)?) บาท ลงช่อง Bonus")
+
+
+def event_fee(row) -> float:
+    """The event fee inside this row's bonus: from a fresh reading, else from the stored note."""
+    fee = _num(row.get("event_fee"))
+    if fee is not None:
+        return fee
+    m = _EVENT_RE.search(row.get("note") or "")
+    return float(m.group(1)) if m else 0.0
+
+
+def _book_event_fee(data):
+    """Put the event fee the reader saw into bonus. Returns the note that records it."""
+    fee = _num(data.get("event_fee")) or 0
+    if fee <= 0:
+        return None
+    net, base = _num(data.get("net_earnings")), _num(data.get("base_fare"))
+    bonus, turbo = data.get("bonus") or 0, data.get("turbo") or 0
+    counted = net is not None and base is not None and abs(net - (base + bonus + turbo)) <= 0.01
+    if not counted:
+        data["bonus"] = bonus + fee
+    elif abs(turbo - fee) <= 0.01:
+        data["turbo"], data["bonus"] = 0, bonus + fee
+    return EVENT_NOTE.format(fee)
+
+
 def two_halves(row) -> bool:
     """Was this row made from two screenshots: a picture the pool stitched, or two rows
     pair_fragments merged? A whole screenshot is one trip by construction."""
@@ -510,15 +541,18 @@ def halves_conflict(row):
     - The bottom's fare less Grab's cut is its 'รายได้จากรอบขับ', which on a true pair is the base
       fare. Grab rounds on the slip itself (182 − 137 printed as ฿46), so 1 baht apart is the same
       figure: 127 of W47's ~4,278 rows. Further apart were the nine, and one true pair with an
-      event fee, which is why this holds a row for a person and decides nothing.
+      event fee, which is why this holds a row for a person and decides nothing. The event fee
+      is paid inside the fare, so a fee the reading booked (event_fee) is part of that figure.
     - The net equals the base although an incentive was read: the base came from the other trip.
     Takes any dict with the trips columns, a stored row or a fresh reading with its file name."""
     if not two_halves(row):
         return None
     pt, gc, base, net = (_num(row.get(k)) for k in ("passenger_total", "grab_commission",
                                                      "base_fare", "net_earnings"))
-    if None not in (pt, gc, base) and abs(pt - gc - base) > 1:
-        return (f"ค่ารอบ {base:g} แต่รูปล่างแสดงรายได้จากรอบขับ {pt - gc:g} "
+    fee = event_fee(row)
+    if None not in (pt, gc, base) and abs(pt - gc - base - fee) > 1:
+        with_fee = f" + ค่าอีเวนท์ {fee:g}" if fee else ""
+        return (f"ค่ารอบ {base:g}{with_fee} แต่รูปล่างแสดงรายได้จากรอบขับ {pt - gc:g} "
                 f"(ค่าโดยสาร {pt:g} − ค่าบริการ Grab {gc:g}) {HALVES_DISAGREE}")
     extra = (_num(row.get("bonus")) or 0) + (_num(row.get("turbo")) or 0)
     if extra > 0 and None not in (net, base) and abs(net - base) <= 0.01:
@@ -542,7 +576,8 @@ def _fill_hidden_turbo(data):
     """Team rule (2026-08-24): a small positive net−base gap with bonus and turbo both read
     as 0 is the surge hidden inside a folded section (~5% of base in practice) — fill it into
     turbo so the identity balances. Gaps over 20% of base are NOT filled; those stay failed
-    for a person to look at. Returns an audit note when it filled something."""
+    for a person to look at. Returns an audit note when it filled something, or when it left
+    a gap that sits inside the fare."""
     net, base = data.get("net_earnings"), data.get("base_fare")
     if net is None or base is None or base <= 0:
         return None
@@ -552,6 +587,13 @@ def _fill_hidden_turbo(data):
     gap = round(net - base - bonus, 2)
     if not (0 < gap <= round(0.20 * base, 2)):
         return None
+    # A turbo is paid on top of the fare, so on a real one the fare less Grab's cut is the base.
+    # Money inside the fare beyond the base is something else: an event fee the reading missed
+    # (W48: nine rows were approved with it as turbo) or a misread base. A person decides.
+    pt, gc = _num(data.get("passenger_total")), _num(data.get("grab_commission"))
+    if pt is not None and gc is not None and pt - gc - base > 1:
+        return (f"ส่วนต่าง {gap:g} อยู่ในค่าโดยสารด้วย จึงไม่ใช่ Turbo "
+                f"(ค่าอีเวนท์พิเศษ หรือค่าโดยสารพื้นฐานอ่านผิด) ดูรูป")
     data["turbo"] = gap
     return f"เติม Turbo {gap:g} จากส่วนต่าง net−base−bonus (รูปพับหัวข้อรายได้เพิ่มเติม)"
 
@@ -649,6 +691,7 @@ def apply_extraction(trip_id: int, job_id: int, data: dict) -> str:
         # on-screen line wrap, which would defeat the duplicate check
         if data.get("booking_code"):
             data["booking_code"] = re.sub(r"\s+", "", data["booking_code"]).upper() or None
+        event_note = _book_event_fee(data)
         # team rule: tip counts as Bonus (col M). The model sometimes reads the additional-income
         # TOTAL (which already includes the tip) as bonus — re-adding the tip then double-counts
         # it. Prefer whichever reading makes the identity net = base + bonus + turbo balance.
@@ -683,6 +726,8 @@ def apply_extraction(trip_id: int, job_id: int, data: dict) -> str:
             if check == "pass":
                 check = "no_data"
             turbo_note = f"{conflict} | {turbo_note}" if turbo_note else conflict
+        if event_note:
+            turbo_note = f"{turbo_note} | {event_note}" if turbo_note else event_note
         note = data.get("confidence_note")
         if turbo_note:
             note = f"{turbo_note} | {note}" if note else turbo_note
