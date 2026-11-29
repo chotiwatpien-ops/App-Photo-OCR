@@ -120,6 +120,35 @@ with db.engine.begin() as c:
     back = c.execute(_sel(db.trips.c.status).where(db.trips.c.id == far_id)).mappings().one()
 check("กู้แล้วกลับเข้าคิวตรวจ", back["status"] == "done")
 
+# --- คืนครึ่งรูปของคู่ผิดเข้าอัลบั้ม ให้จับคู่ใหม่ได้ (W48 Phase3, 2026-11-29) -------------------
+from pathlib import Path                                        # noqa: E402
+
+from drive_client import LocalDrive                             # noqa: E402
+
+wk = Path(tempfile.mkdtemp(prefix="pocr-halves-")) / "Week 23-29 Nov"
+album = "4W Phase3 ทดสอบ 26Nov"
+home = wk / "Pool" / "4W" / album
+kept = wk / "Pool" / "_ใช้แล้ว" / album
+for d in (home, kept):
+    d.mkdir(parents=True)
+for n in ("S__9000085_0.jpg", "S__9000090_0.jpg"):
+    (home / n).write_bytes(b"\xff")
+for n in ("S__9000086_0.jpg", "S__9000089_0.jpg", "S__9000091_0.jpg"):
+    (kept / n).write_bytes(b"\xff")
+wrong = f"{album}_9000089+9000086_฿189.jpg"
+with redirect_stdout(io.StringIO()):
+    seen = void.return_halves(LocalDrive(wk.parent), str(wk), [wrong], False)
+check("รายงานอย่างเดียว: บอกว่าจะคืน 2 ใบ แต่ยังไม่ย้าย",
+      seen == 2 and sorted(p.name for p in kept.iterdir()) == ["S__9000086_0.jpg", "S__9000089_0.jpg", "S__9000091_0.jpg"])
+with redirect_stdout(io.StringIO()):
+    moved = void.return_halves(LocalDrive(wk.parent), str(wk), [wrong], True)
+check("❗ คืนครึ่งบนและครึ่งล่างของคู่ผิดกลับเข้าอัลบั้ม",
+      moved == 2 and {"S__9000086_0.jpg", "S__9000089_0.jpg"} <= {p.name for p in home.iterdir()})
+check("ไม่แตะครึ่งรูปของคู่อื่นใน _ใช้แล้ว", [p.name for p in kept.iterdir()] == ["S__9000091_0.jpg"])
+with redirect_stdout(io.StringIO()):
+    again = void.return_halves(LocalDrive(wk.parent), str(wk), [wrong, "ไม่ใช่ไฟล์คู่.jpg"], True)
+check("สั่งซ้ำไม่พัง ไม่ย้ายอะไรเพิ่ม และชื่อที่อ่านไม่ได้ถูกข้าม", again == 0)
+
 
 # --- คิวตรวจ: 'น่าจะซ้ำ' ต่างจากคู่แฝดตรงไหน --------------------------------------------------
 import report_queue_dups as qd                                  # noqa: E402

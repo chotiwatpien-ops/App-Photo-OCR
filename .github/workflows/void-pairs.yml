@@ -27,6 +27,10 @@ on:
         description: "เหตุผลที่บันทึกลงแถว (ใช้กับช่องชื่อไฟล์)"
         type: string
         default: "คู่ผิด (เปิดดูรูปแล้ว)"
+      return_halves:
+        description: "คืนครึ่งรูปทั้งสองใบของไฟล์ที่เอาออก จาก Pool/_ใช้แล้ว กลับเข้าอัลบั้ม ให้สั่งจับคู่ใหม่ได้ (ใช้กับช่องชื่อไฟล์)"
+        type: boolean
+        default: false
       release_only:
         description: "ไม่พักแถวใหม่ — แค่ปลดธงซ้ำของแถวที่ชี้ไปหาแถวที่พักไปแล้ว (ทำได้เลย ปลอดภัย)"
         type: boolean
@@ -74,10 +78,12 @@ jobs:
         run: |
           if [ -n "$FILES" ]; then
             # names carry spaces, '=' and '฿' — passed through the environment, never re-parsed
+            EXTRA=""
+            if [ "${{ github.event.inputs.return_halves }}" = "true" ]; then EXTRA="--return-halves"; fi
             if [ "${{ github.event.inputs.apply }}" = "true" ]; then
-              python void_pool_pairs.py --scan-week "$WEEK" --files "$FILES" --why "$WHY" --apply
+              python void_pool_pairs.py --scan-week "$WEEK" --files "$FILES" --why "$WHY" --apply $EXTRA
             else
-              python void_pool_pairs.py --scan-week "$WEEK" --files "$FILES" --why "$WHY"
+              python void_pool_pairs.py --scan-week "$WEEK" --files "$FILES" --why "$WHY" $EXTRA
             fi
             exit 0
           fi

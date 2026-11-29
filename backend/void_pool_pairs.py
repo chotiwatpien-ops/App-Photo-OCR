@@ -94,7 +94,50 @@ def scan_week(week_name, min_distance, apply_it):
     return 0
 
 
-def void_files(week_name, names, why, apply_it):
+STITCHED = re.compile(r"^(?P<album>.+)_(?P<top>[^_+]+)\+(?P<bottom>[^_+]+)_฿[\d.]+\.\w+$")
+
+
+def return_halves(drive, week_id, names, apply_it):
+    """Put the two originals behind each named stitched picture back into their album's pool.
+
+    Joining a pair moves both originals to Pool/_ใช้แล้ว/<album>/, and the pool's forced pairs
+    take only halves still sitting in the album, so a wrong pair could be voided but its halves
+    never paired again. Each name carries its album and both half tags; a half is found by the
+    same tag the name was built from. Returns how many halves were (or would be) moved back."""
+    from pool_names import half_tag
+    pool = next((f for f in drive.list_folders(week_id)
+                 if f["name"].strip().lower() in ("pool", "กอง")), None)
+    if pool is None:
+        print("  ⚠ ไม่พบโฟลเดอร์ Pool ของสัปดาห์นี้ คืนครึ่งรูปไม่ได้")
+        return 0
+    groups = [g for g in drive.list_folders(pool["id"]) if not g["name"].startswith("_")]
+    used = next((f for f in drive.list_folders(pool["id"]) if f["name"] == "_ใช้แล้ว"), None)
+    back = 0
+    for n in names:
+        m = STITCHED.match(n)
+        if not m:
+            print(f"  ⚠ {n}: อ่านชื่ออัลบั้มกับครึ่งรูปจากชื่อไฟล์ไม่ได้")
+            continue
+        album = m["album"]
+        home = next((a for g in groups for a in drive.list_folders(g["id"]) if a["name"] == album), None)
+        kept = next((a for a in drive.list_folders(used["id"]) if a["name"] == album), None) if used else None
+        if home is None or kept is None:
+            print(f"  ⚠ {n}: ไม่พบอัลบั้ม {album!r} ในกอง หรือใน _ใช้แล้ว")
+            continue
+        originals = {half_tag(img["name"]): img for img in drive.list_images(kept["id"])}
+        for tag in (m["top"], m["bottom"]):
+            img = originals.get(tag)
+            if img is None:
+                print(f"    ครึ่ง {tag}: ไม่อยู่ใน _ใช้แล้ว/{album} (อาจคืนไปแล้ว)")
+                continue
+            print(f"    ครึ่ง {tag}: {img['name']} → คืนเข้า {album}")
+            if apply_it:
+                drive.move_file(img["id"], home["id"])
+            back += 1
+    return back
+
+
+def void_files(week_name, names, why, apply_it, halves_back=False):
     """Take back exactly the stitched pictures named, and nothing a rule would add to them.
 
     A distance cannot pick a wrong pair out on its own. W37 held three wrong pairs at 29 million,
@@ -140,9 +183,14 @@ def void_files(week_name, names, why, apply_it):
         print("    แถว: " + (", ".join(f"#{r['id']} {r['driver_name']} {r['status']}"
                                      + (" ลงไฟล์แล้ว" if r["committed"] else "") for r in mine)
                             or "ไม่เจอแถวที่ยังไม่ถูกพักในสัปดาห์นี้"))
+    if halves_back:
+        print("\nคืนครึ่งรูปเข้าอัลบั้มในกอง ให้จับคู่ใหม่ได้:")
+        return_halves(drive, week["id"], names, False)
     if not apply_it:
         print("\n(รายงานอย่างเดียว — ยังไม่ได้แตะอะไร · ติ๊กทำจริงเพื่อย้ายรูปและพักแถว)")
         return 0
+    if halves_back:
+        print(f"\nคืนครึ่งรูปแล้ว {return_halves(drive, week['id'], names, True)} ใบ")
     moved = 0
     if pictures:
         hold = drive.ensure_folder(week["id"], HOLD_DIR)
@@ -172,11 +220,13 @@ def main(argv=None):
     ap.add_argument("--files", default="",
                     help="ชื่อไฟล์ที่ต่อแล้วที่จะเอาออก คั่นด้วย | (ต้องใส่ --scan-week ด้วย)")
     ap.add_argument("--why", default="คู่ผิด (เปิดดูรูปแล้ว)", help="เหตุผลที่บันทึกลงโน้ตของแถว")
+    ap.add_argument("--return-halves", action="store_true",
+                    help="คืนครึ่งรูปทั้งสองใบของแต่ละไฟล์จาก Pool/_ใช้แล้ว กลับเข้าอัลบั้ม (ใช้กับ --files)")
     a = ap.parse_args(argv)
     db.init_db()
 
     if a.files:
-        return void_files(a.scan_week, a.files.split("|"), a.why, a.apply)
+        return void_files(a.scan_week, a.files.split("|"), a.why, a.apply, a.return_halves)
 
     if a.release_only:
         n = db.release_dup_flags_pointing_at_voided()
