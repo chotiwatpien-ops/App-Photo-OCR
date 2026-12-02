@@ -192,6 +192,9 @@ def summary_lines(row):
              ("แคปจอซ้ำ / งานซ้ำหลังอ่าน", -post_n, "งาน", "", "minus")]
     if deleted:
         lines.append(("ลบในคิวตรวจ", -deleted, "งาน", "", "minus"))
+    out = trips_n - post_n - (deleted or 0) - real
+    if out:
+        lines.append(("คู่ผิด / กดไม่ใช้งานนี้", -out, "งาน", "", "minus"))
     lines += [("งานจริง", real, "งาน", "", "total"),
               ("นับในไฟล์ลูกค้า", filed, "งาน", "", "result")]
     if pending:

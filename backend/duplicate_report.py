@@ -204,6 +204,8 @@ ALBUM_COLS = ["ลำดับ", "อัลบั้ม", "เข้าระบ
               # an album the pool split between weeks (2026-11-16: Loli 11 in W46, 94 in W47)
               "อีกส่วนอยู่สัปดาห์", "งานจริงทุกสัปดาห์"]
 STATUS = ALBUM_COLS.index("สถานะ")
+# A row in these states is not in the customer's file and waits for nothing.
+OUT_OF_WORK = ("duplicate", "voided", "set_aside")
 # '105 งาน' and 'รวมงาน 295 16Nov' both name the count; a number glued to letters is a date
 OPS_COUNT = re.compile(r"(\d[\d,]*)\s*งาน|งาน\s*(\d[\d,]*)(?![\d,])(?!\s*[A-Za-z])")
 
@@ -249,9 +251,12 @@ def album_overview(d_from, d_to, cases, pre=()):
     The last columns count the album top to bottom (Fiat 2026-11-11): every picture it holds =
     exact copies + the halves of every trip made from it (two for a stitched pair, one for a long
     screenshot) + the halves still unpaired; the most trips it can give = trips so far + half the
-    unpaired; real trips = trips less the repeats parked after reading and the rows a person
-    deleted in the review queue (found in action_log, since the row itself is gone). Nothing here
-    is stored: when a later pool run pairs a leftover, the next report says so."""
+    unpaired; real trips = trips less the repeats parked after reading, the rows a person
+    deleted in the review queue (found in action_log, since the row itself is gone) and the rows
+    taken out of work without being a repeat case: a wrong pair voided, a copy a person parked
+    whose twin sits in another week, a row set aside. W48 (2026-12-02) showed 9 such car rows as
+    'ค้างในระบบ' though nothing was waiting for them. Nothing here is stored: when a later pool run
+    pairs a leftover, the next report says so."""
     import json
     t, j, f = db.trips.c, db.jobs.c, db.ingested_files.c
     src = db.trips.join(db.jobs, j.id == t.job_id).outerjoin(db.ingested_files, f.trip_id == t.id)
@@ -269,7 +274,8 @@ def album_overview(d_from, d_to, cases, pre=()):
                                                                  db.action_log.c.at >= d_from)).scalars().all()
     row = collections.defaultdict(lambda: {"first": None, "read": set(), "filed": set(), "waiting": set(),
                                            "pre": 0, "post": 0, "with": set(), "left": 0,
-                                           "halves": 0, "deleted": 0})
+                                           "halves": 0, "deleted": 0, "out": set()})
+    case_ids = {c_.get("id") for c_ in cases}
 
     def seen(a, when):
         if when and (row[a]["first"] is None or when < row[a]["first"]):
@@ -279,6 +285,8 @@ def album_overview(d_from, d_to, cases, pre=()):
         row[a]["waiting" if r.get("status") == "pending" else "read"].add(r["id"])
         if r.get("committed") == 1:
             row[a]["filed"].add(r["id"])
+        if r.get("status") in OUT_OF_WORK and r["id"] not in case_ids:
+            row[a]["out"].add(r["id"])
         row[a]["halves"] += 2 if ALBUM.match(r["file_name"] or "") else 1
         seen(a, r.get("ingested_at"))
     for d in deleted:
@@ -318,7 +326,7 @@ def album_overview(d_from, d_to, cases, pre=()):
         with_ = " · ".join((["ในอัลบั้มเดียวกัน"] if same else []) + others)
         base = len(v["read"]) + len(v["waiting"]) + v["pre"]
         trips_n = len(v["read"]) + len(v["waiting"]) + v["deleted"]
-        real = trips_n - v["post"] - v["deleted"]
+        real = trips_n - v["post"] - v["deleted"] - len(v["out"])
         ops = ops_count(a)
         most = trips_n + v["left"] // 2
         split = elsewhere.get((a or "").strip(), {})
@@ -328,7 +336,7 @@ def album_overview(d_from, d_to, cases, pre=()):
                     v["left"] or None, len(v["waiting"]) or None, "ซ้ำ" if dup else "ไม่ซ้ำ",
                     v["halves"] + v["pre"] + v["left"], v["halves"] + v["left"], most, trips_n,
                     v["deleted"] or None, real, real - len(v["filed"]) or None,
-                    ops, ops - (most - v["post"] - v["deleted"] + there) if ops is not None else None,
+                    ops, ops - (most - v["post"] - v["deleted"] - len(v["out"]) + there) if ops is not None else None,
                     " · ".join(f"{week_label(w).split('-')[-1]} {n:,}" for w, n in sorted(split.items())) or None,
                     real + there if split else None])
     out.sort(key=lambda r: (r[2] is None, r[2] or "", r[1]))
