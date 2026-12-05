@@ -27,6 +27,7 @@ GROUP_OF = {"Saver Bike": "2 W Saver", "Standard Bike": "2 W Standard",
             "Standard Car": "4 W Standard", "Saver Car": "4 W Standard"}
 DRIVE_DIR = "_ตรวจสัปดาห์"
 HALVES = "สองครึ่งเงินไม่ตรงกัน"
+NO_FARE = "ไม่มี Passenger Fare"
 COLS = ["id", "ไรเดอร์", "กลุ่ม", "Service Type", "วันที่", "เวลา", "รหัสการจอง", "ค่ารอบ", "โบนัส", "Turbo",
         "ทิป", "ค่าทางด่วนคืน", "คุณได้รับ", "ผู้โดยสารจ่าย", "รวมค่าโดยสาร", "ระยะทาง", "จุดรับ", "จุดส่ง",
         "รูปส่งลูกค้า", "ไฟล์", "ลิงก์รูป"]
@@ -120,6 +121,8 @@ def audit(rows, pictures=None):
         and abs(n(r["net_earnings"]) - (n(r["base_fare"]) + n(r["bonus"]) + n(r["turbo"]))) > 0.01
         and abs(n(r["net_earnings"]) - (n(r["base_fare"]) + n(r["bonus"]) + n(r["turbo"]) + n(r["tolls"]))) > 0.01]
     out["บล็อกผู้โดยสารไม่ลงตัว"] = [r for r in rows if (g := gap(r)) is not None and abs(g) >= 0.51]
+    # 3a. a column the customer's file cannot go without (db.CUSTOMER_REQUIRED)
+    out[NO_FARE] = [r for r in rows if db.customer_gap(r)]
     # 3b. a top half balances by itself, so the net-vs-base sheet saw seven of W47's nine
     # mis-pairs. For a person to open the picture, never a reason to hold the week.
     out[HALVES] = [r for r in rows if pipeline.halves_conflict(r)]

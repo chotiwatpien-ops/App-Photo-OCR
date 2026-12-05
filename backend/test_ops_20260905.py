@@ -36,7 +36,7 @@ def trip(job, code, base=100, when="14:30", date="2026-09-01", name=None):
     t = db.create_trip(job, name or f"{code}.jpg", None, "image/jpeg")
     db.update_trip(t, {"status": "done", "trip_date": date, "trip_time": when,
                        "net_earnings": base, "base_fare": base, "booking_code": code,
-                       "check_status": "pass"})
+                       "check_status": "pass", "passenger_paid": base + 10})
     return t
 
 
@@ -98,7 +98,7 @@ check("code สั้น + ยอด/เวลาต่าง: ไม่ตั�
 g = db.create_job("อนันต์", "Trips", *WEEK)
 t8 = db.create_trip(g, "nocode.jpg", None, "image/jpeg")
 db.update_trip(t8, {"status": "done", "trip_date": "2026-09-02", "net_earnings": 60,
-                    "base_fare": 60, "check_status": "pass"})
+                    "base_fare": 60, "check_status": "pass", "passenger_paid": 70})
 db.auto_approve_job(g)
 check("ไม่มี booking code: ยังอนุมัติได้ตามปกติ", db.get_trip(t8)["committed"] == 1)
 

@@ -42,7 +42,7 @@ def slip(jid, code, check_status="pass", net=62.0, base=62.0, date=W[0], **more)
     tid = db.create_trip(jid, f"{code}.jpg", b"x", "image/jpeg")
     db.update_trip(tid, {"status": "done", "kind": "full", "booking_code": code, "net_earnings": net,
                          "base_fare": base, "check_status": check_status, "trip_date": date,
-                         "trip_time": "10:00", "service_type": "Saver Bike", **more})
+                         "trip_time": "10:00", "service_type": "Saver Bike", "passenger_paid": 70.0, **more})
     return tid
 
 
@@ -75,12 +75,14 @@ first = slip(j2, "A-PASS00002")
 twin = slip(j2, "A-PASS00002", duplicate_of=first)
 undated = slip(j2, "A-NODATE001", date=None)
 unread = slip(j2, "A-NODATA001", check_status="no_data", net=None, base=None)
+folded = slip(j2, "A-NOFARE001", passenger_paid=None)      # 'ค่าโดยสารของผู้โดยสารทั้งหมด' folded shut
 body = web.post(f"/api/jobs/{j2}/commit?force=true").json()
 check("❗ รูปซ้ำในงานเดียวกันไม่ถูกอนุมัติ แม้ส่ง force", approved(first) and not approved(twin))
-check("แถวไม่มีวันที่และแถวข้อมูลไม่ครบยังรออยู่", not approved(undated) and not approved(unread))
+check("แถวไม่มีวันที่ แถวข้อมูลไม่ครบ และแถวที่ไม่มี Passenger Fare ยังรออยู่",
+      not approved(undated) and not approved(unread) and not approved(folded))
 check("เหตุผลของแถวที่เหลือครบทุกแบบ",
-      body.get("written") == 1 and body.get("left") == 3
-      and body.get("reasons") == {"dup": 1, "nodate": 1, "no_data": 1})
+      body.get("written") == 1 and body.get("left") == 4
+      and body.get("reasons") == {"dup": 1, "nodate": 1, "no_data": 1, "nofare": 1})
 
 # --- the waiting room is nobody's job to approve -------------------------------------------------
 hold = db.create_job(db.HOLDING_RIDER, "Trips", *W)

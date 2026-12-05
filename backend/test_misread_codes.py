@@ -41,7 +41,7 @@ def check(name, cond, got=None):
     ok = ok and cond
 
 
-SLIP = dict(base_fare=38, net_earnings=38, distance_km=5.23, trip_time="06:07", service_type="Saver Bike",
+SLIP = dict(base_fare=38, net_earnings=38, passenger_paid=45, distance_km=5.23, trip_time="06:07", service_type="Saver Bike",
             pickup_text="โรงแรมยูเนี่ยน ทางเข้าล็อบบี้ Bangkok", dropoff_text="ซอยราชปรารภ 3 ถนนราชปรารภ")
 A, B = "A-AWRFU6TGWTFAV", "A-AWRFU6TGWWWTFAV"
 

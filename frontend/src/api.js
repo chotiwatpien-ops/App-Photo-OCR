@@ -104,6 +104,7 @@ export const api = {
     fetch(`/api/jobs/${jobId}/spread-dates?all_rows=${allRows}`, { method: 'POST' }).then(handle),
   approveTrip: (id) => fetch(`/api/trips/${id}/approve`, { method: 'POST' }).then(handle),
   approvePassing: (jobId) => fetch('/api/review-queue/approve-passing' + (jobId ? `?job_id=${jobId}` : ''), { method: 'POST' }).then(handle),
+  notUsedNofare: (week) => fetch(`/api/review-queue/not-used-nofare?week=${week}`, { method: 'POST' }).then(handle),
   discarded: (everything = false) =>
     fetch(`/api/review-queue/discarded?everything=${everything}`).then(handle),
   clearDiscarded: () =>

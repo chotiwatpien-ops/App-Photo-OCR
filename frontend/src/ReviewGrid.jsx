@@ -9,7 +9,7 @@ const PROVINCE_OPTIONS = ['BKK', 'NBI', 'PTE', 'SPK', 'SKN', 'NPT', 'CBI', 'AYA'
 
 const THAI_DAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส']
 // why a row stayed after a bulk approve, in the words of the review queue's chips
-const REASON_TH = { fail: 'ตัวเลขไม่ลงตัว', dup: 'สงสัยว่าซ้ำ', no_data: 'ข้อมูลไม่ครบ', nodate: 'ไม่มีวันที่' }
+const REASON_TH = { fail: 'ตัวเลขไม่ลงตัว', dup: 'สงสัยว่าซ้ำ', no_data: 'ข้อมูลไม่ครบ', nofare: 'ไม่มี Passenger Fare', nodate: 'ไม่มีวันที่' }
 const MSG_TONE = {
   ok: 'text-emerald-700 bg-emerald-50 border-emerald-200',
   warn: 'text-amber-800 bg-amber-50 border-amber-200',
@@ -91,7 +91,8 @@ export default function ReviewGrid({ job, health, onBack, onJobUpdate }) {
   const missingDates = waiting.filter((t) => !t.trip_date).length
   // the cloud app's bulk button approves only these; the server also holds back a row whose
   // booking code is already approved this week, which this page cannot see
-  const passWaiting = waiting.filter((t) => t.check_status === 'pass' && !t.duplicate_of && t.trip_date).length
+  const passWaiting = waiting.filter((t) => t.check_status === 'pass' && !t.duplicate_of && t.trip_date
+    && !t.customer_gap).length
   const passCount = done.filter((t) => t.check_status === 'pass' && !t.duplicate_of).length
   const attnCount = done.length - passCount
   const isCommitted = job.status === 'committed'

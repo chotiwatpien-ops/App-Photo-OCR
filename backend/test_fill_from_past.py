@@ -46,19 +46,19 @@ with db.engine.begin() as c:
         open(p, "wb").write(b"\xff\xd8old%d" % n)
         c.execute(insert(db.trips).values(job_id=j_old, file_name=f"old{n}.jpg", status="done", committed=1,
                                           service_type="Standard Bike", trip_date=f"2026-08-2{n}", net_earnings=100 + n,
-                                          base_fare=90 + n, source_url=p, customer_image=f"WK35-สมชาย Win{n}.jpg",
+                                          base_fare=90 + n, passenger_paid=110 + n, source_url=p, customer_image=f"WK35-สมชาย Win{n}.jpg",
                                           image_hash="h%d" % n))
     # never drawn: a duplicate, a voided row, a Saver row, and a row from THIS week
     c.execute(insert(db.trips).values(job_id=j_old, file_name="dup.jpg", status="done", committed=1,
-                                      service_type="Standard Bike", duplicate_of=1, source_url=os.path.join(OLD, "old1.jpg")))
+                                      service_type="Standard Bike", passenger_paid=100, duplicate_of=1, source_url=os.path.join(OLD, "old1.jpg")))
     c.execute(insert(db.trips).values(job_id=j_old, file_name="void.jpg", status="voided", committed=0,
                                       service_type="Standard Bike", source_url=os.path.join(OLD, "old1.jpg")))
     c.execute(insert(db.trips).values(job_id=j_old_saver, file_name="sv.jpg", status="done", committed=1,
-                                      service_type="Saver Bike", source_url=os.path.join(OLD, "old1.jpg")))
+                                      service_type="Saver Bike", passenger_paid=100, source_url=os.path.join(OLD, "old1.jpg")))
 j_this = db.create_job("คนอื่น Win", "Trips", "2026-08-31", "2026-09-06", category="2 W Standard")
 with db.engine.begin() as c:
     c.execute(insert(db.trips).values(job_id=j_this, file_name="this.jpg", status="done", committed=1,
-                                      service_type="Standard Bike", source_url=os.path.join(OLD, "old1.jpg")))
+                                      service_type="Standard Bike", passenger_paid=100, source_url=os.path.join(OLD, "old1.jpg")))
 
 # --- what may be drawn ---------------------------------------------------------------------------------
 cands = fp.candidates("2026-08-31", "2 W Standard")

@@ -69,7 +69,7 @@ def round_():
 round_()
 check("รอบแรกส่งรูปเข้า batch", len(SUBMITTED) == 1 and len(SUBMITTED[0]) == 1)
 tid = SUBMITTED[0][0]
-ANSWERS["batches/b1"] = {tid: {"kind": "top", "net_earnings": 100.0, "base_fare": 100.0,
+ANSWERS["batches/b1"] = {tid: {"kind": "top", "net_earnings": 100.0, "base_fare": 100.0, "passenger_paid": 110.0,
                                "booking_code": "A-TOPHALF12345", "service_type": "Saver Bike",
                                "_usage": {}}}
 round_()

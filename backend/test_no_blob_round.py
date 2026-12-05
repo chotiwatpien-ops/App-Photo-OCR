@@ -39,11 +39,11 @@ for i in range(1, 5):
 
 # --- read without calling Gemini: two clean trips, one row a person must look at ---
 FAKE = {
-    "1.jpg": {"kind": "full", "net_earnings": 100.0, "base_fare": 100.0, "booking_code": "A-ONE"},
-    "2.jpg": {"kind": "full", "net_earnings": 200.0, "base_fare": 200.0, "booking_code": "A-TWO"},
+    "1.jpg": {"kind": "full", "net_earnings": 100.0, "base_fare": 100.0, "passenger_paid": 110.0, "booking_code": "A-ONE"},
+    "2.jpg": {"kind": "full", "net_earnings": 200.0, "base_fare": 200.0, "passenger_paid": 210.0, "booking_code": "A-TWO"},
     # numbers that cannot be reconciled — this is the row a person has to look at
-    "3.jpg": {"kind": "full", "net_earnings": 300.0, "base_fare": 100.0, "booking_code": "A-THREE"},
-    "4.jpg": {"kind": "full", "net_earnings": 400.0, "base_fare": 400.0, "booking_code": "A-FOUR"},
+    "3.jpg": {"kind": "full", "net_earnings": 300.0, "base_fare": 100.0, "passenger_paid": 310.0, "booking_code": "A-THREE"},
+    "4.jpg": {"kind": "full", "net_earnings": 400.0, "base_fare": 400.0, "passenger_paid": 410.0, "booking_code": "A-FOUR"},
 }
 seen_bytes = {}
 

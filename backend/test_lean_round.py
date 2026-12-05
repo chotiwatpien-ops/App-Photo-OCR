@@ -54,7 +54,7 @@ check("คีย์ที่ไม่มี คืนค่าเริ่มต
 job = db.create_job("ทดสอบ", "Trips", "2026-08-24", "2026-08-30")
 t1 = db.create_trip(job, "a.jpg", None, "image/jpeg")
 db.update_trip(t1, {"status": "done", "trip_date": "2026-08-25", "net_earnings": 100,
-                    "base_fare": 100, "booking_code": "A-9AAAA"})
+                    "base_fare": 100, "booking_code": "A-9AAAA", "passenger_paid": 110})
 db.approve_trip(t1)
 first = db.committed_fingerprint()
 check("ลายนิ้วมือคงที่ถ้าไม่มีอะไรเปลี่ยน", db.committed_fingerprint() == first)
@@ -75,7 +75,7 @@ check("แก้ยอดเงินแล้วลายนิ้วมือ�
 
 t2 = db.create_trip(job, "b.jpg", None, "image/jpeg")
 db.update_trip(t2, {"status": "done", "trip_date": "2026-08-26", "net_earnings": 50,
-                    "base_fare": 50, "booking_code": "A-9BBBB"})
+                    "base_fare": 50, "booking_code": "A-9BBBB", "passenger_paid": 60})
 db.approve_trip(t2)
 check("อนุมัติแถวใหม่แล้วลายนิ้วมือเปลี่ยน", db.committed_fingerprint() != after_edit)
 
@@ -93,7 +93,8 @@ db.update_trip(_row["id"], {"service_type": "Saver Bike" if not str(_row.get("se
 check("เปลี่ยน Saver/Standard แล้วลายนิ้วมือเปลี่ยน", db.committed_fingerprint() != _fp1)
 before_waiting = db.committed_fingerprint()
 t3 = db.create_trip(job, "c.jpg", None, "image/jpeg")
-db.update_trip(t3, {"status": "done", "trip_date": "2026-08-27", "net_earnings": 70, "base_fare": 70})
+db.update_trip(t3, {"status": "done", "trip_date": "2026-08-27", "net_earnings": 70, "base_fare": 70,
+                    "passenger_paid": 80})
 check("แถวที่รอตรวจไม่ทำให้ต้องเขียน workbook ใหม่", db.committed_fingerprint() == before_waiting)
 
 # --- ตัวถาม Drive ก่อนเดินโฟลเดอร์ ------------------------------------------------------------

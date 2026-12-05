@@ -53,11 +53,11 @@ exports.mkdir()
 saver = exports / "2026-W47" / "2 W Saver"
 
 FAKE = {
-    "1.jpg": {"kind": "full", "net_earnings": 100.0, "base_fare": 100.0, "booking_code": "A-ONE"},
-    "2.jpg": {"kind": "full", "net_earnings": 200.0, "base_fare": 200.0, "booking_code": "A-TWO"},
-    "3.jpg": {"kind": "full", "net_earnings": 300.0, "base_fare": 100.0, "booking_code": "A-THREE"},
-    "4.jpg": {"kind": "full", "net_earnings": 400.0, "base_fare": 400.0, "booking_code": "A-FOUR"},
-    "5.jpg": {"kind": "full", "net_earnings": 500.0, "base_fare": 500.0, "booking_code": "A-FIVE"},
+    "1.jpg": {"kind": "full", "net_earnings": 100.0, "base_fare": 100.0, "passenger_paid": 110.0, "booking_code": "A-ONE"},
+    "2.jpg": {"kind": "full", "net_earnings": 200.0, "base_fare": 200.0, "passenger_paid": 210.0, "booking_code": "A-TWO"},
+    "3.jpg": {"kind": "full", "net_earnings": 300.0, "base_fare": 100.0, "passenger_paid": 310.0, "booking_code": "A-THREE"},
+    "4.jpg": {"kind": "full", "net_earnings": 400.0, "base_fare": 400.0, "passenger_paid": 410.0, "booking_code": "A-FOUR"},
+    "5.jpg": {"kind": "full", "net_earnings": 500.0, "base_fare": 500.0, "passenger_paid": 510.0, "booking_code": "A-FIVE"},
 }
 order = sorted(FAKE)
 

@@ -35,7 +35,8 @@ RESET = {"id", "job_id", "customer_image", "source_url", "image_hash", "batch_na
 
 
 def candidates(d_from, group):
-    """Finished, committed rows of this group from every week before d_from, keyed by row id."""
+    """Finished, committed rows of this group from every week before d_from, keyed by row id. A row
+    the customer's file cannot carry (db.customer_gap) is never drawn: its copy would be approved."""
     weeks = db.jobs_by_week()
     jobs = {}
     for (a, b), js in weeks.items():
@@ -51,7 +52,7 @@ def candidates(d_from, group):
         rows = [dict(r) for r in c.execute(
             select(*db.TRIP_COLS).where(t.job_id.in_(list(jobs)), t.status == "done", t.committed == 1,
                                         t.duplicate_of.is_(None), t.service_type == want)).mappings().all()]
-    return {r["id"]: (r, *jobs[r["job_id"]]) for r in rows}
+    return {r["id"]: (r, *jobs[r["job_id"]]) for r in rows if not db.customer_gap(r)}
 
 
 def draw(cands, need, seed):

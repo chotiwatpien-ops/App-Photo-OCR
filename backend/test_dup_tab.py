@@ -35,7 +35,7 @@ job = db.create_job("มานพ จ.", "Trips", *W, category="4 W Standard")
 
 def trip(**kw):
     with db.engine.begin() as c:
-        return c.execute(insert(db.trips).values(job_id=job, **kw)).inserted_primary_key[0]
+        return c.execute(insert(db.trips).values(job_id=job, **{"passenger_paid": 90, **kw})).inserted_primary_key[0]
 
 
 first = trip(file_name="4W-Taxi Meen ชุด 1_1+2_฿80.jpg", status="done", committed=1, booking_code="A-5KX19P",

@@ -305,6 +305,9 @@ def plan(weeks, extra=()):
         if r.get("check_status") != "pass":
             out.append((r, None, group, None, "ตัวเลขไม่ลงตัว — รอคนดู"))
             continue
+        if gap := db.customer_gap(r):            # apply() approves what it places
+            out.append((r, None, group, None, gap))
+            continue
         other = seen.repeat_of(r)
         if other:
             where = f"#{other['id']} {other.get('driver_name') or ''}".strip()

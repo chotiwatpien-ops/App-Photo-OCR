@@ -39,7 +39,8 @@ def slip(jid, code, amount=62.0, week=W):
     tid = db.create_trip(jid, f"s{code[-4:]}-{jid}-{amount:g}.jpg", b"x", "image/jpeg")
     db.update_trip(tid, {"status": "done", "kind": "full", "booking_code": code, "net_earnings": amount,
                          "base_fare": amount, "check_status": "pass", "trip_date": week[0],
-                         "trip_time": "10:00", "service_type": "Saver Bike"})
+                         "trip_time": "10:00", "service_type": "Saver Bike",
+                         "passenger_paid": amount + 8})
     return tid
 
 

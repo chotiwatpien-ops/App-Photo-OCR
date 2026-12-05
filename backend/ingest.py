@@ -926,6 +926,17 @@ def _run(drive, inbox_id, exports_id, run_id, dry_run=False, limit=None, only=No
     if n_svc:
         log(f"🔁 บันทึกตามรูปให้ {n_svc} แถวที่เคยติดธงประเภทรถขัดกับโฟลเดอร์")
 
+    # An approved row of an open week that lacks what the customer's file needs goes back to the
+    # queue (Passenger Fare, Fiat 2026-12-06). Its week's file and picture catch up below
+    # (week_files) like any row that leaves the file.
+    import free_dup_seats as _fds_open
+    shut_rel = set(db.closed_weeks())
+    released = db.release_without_customer_fields(
+        wf for wf, wt in db.jobs_by_week() if _fds_open.week_is_open(wf, wt, closed=shut_rel))
+    if released:
+        touched_weeks.update((d1, d2) for _j, d1, d2 in db.jobs_dates({j for _t, j in released}))
+        log(f"↩ ดึงแถวที่อนุมัติแล้วแต่ไม่มี Passenger Fare กลับเข้าคิว {len(released)} แถว")
+
     # rule changes apply retroactively: re-run the (idempotent) auto-approve over every job
     # still in review, so rows that meet the CURRENT criteria stop waiting on a person
     swept_fail = 0

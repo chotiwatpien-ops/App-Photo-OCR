@@ -57,7 +57,8 @@ b = db.create_job("ข Win", "Trips", *W, category="2 W Saver")
 def trip(job, code, **kw):
     base = dict(job_id=job, file_name=f"{job}_{code}.jpg", booking_code=code, status="done",
                 committed=0, check_status="pass", trip_date="2026-11-25", trip_time="10:00",
-                base_fare=62, net_earnings=62, distance_km=5.31, kind="full", service_type="Saver Bike")
+                base_fare=62, net_earnings=62, distance_km=5.31, kind="full", service_type="Saver Bike",
+                passenger_paid=70)
     base.update(kw)
     with db.engine.begin() as c:
         return c.execute(insert(db.trips).values(**base)).inserted_primary_key[0]

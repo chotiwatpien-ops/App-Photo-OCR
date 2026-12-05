@@ -36,7 +36,8 @@ def trip(job, name, code, base, time, approve=False):
     tid = db.create_trip(job, name, None, "image/jpeg")
     db.update_trip(tid, {"status": "done", "check_status": "pass", "booking_code": code,
                          "base_fare": base, "net_earnings": base, "trip_time": time,
-                         "trip_date": "2026-09-22", "kind": "full"})
+                         "trip_date": "2026-09-22", "kind": "full",
+                         "passenger_paid": base + 10})
     if approve:
         db.approve_trip(tid)
     return tid

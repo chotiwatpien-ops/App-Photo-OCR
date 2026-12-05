@@ -54,7 +54,8 @@ import db                                                       # noqa: E402
 config.WEEK_FILES_FROM = "2026-11-09"
 _job = db.create_job("ทดสอบ Win", "Trips", "2026-11-09", "2026-11-15", category="2 W Standard")
 _t = db.create_trip(_job, "a.jpg", None, "image/jpeg")
-db.update_trip(_t, {"status": "done", "trip_date": "2026-11-10", "net_earnings": 50, "base_fare": 50})
+db.update_trip(_t, {"status": "done", "trip_date": "2026-11-10", "net_earnings": 50, "base_fare": 50,
+                    "passenger_paid": 60})
 db.approve_trip(_t)
 
 

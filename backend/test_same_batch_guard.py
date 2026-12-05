@@ -17,7 +17,8 @@ db.init_db()
 def add(job, name, kind, net, base, code=None, check="pass"):
     tid = db.create_trip(job, name, b"x", "image/jpeg")
     db.update_trip(tid, {"status": "done", "kind": kind, "net_earnings": net, "base_fare": base,
-                         "booking_code": code, "check_status": check, "trip_date": "2026-08-10"})
+                         "booking_code": code, "check_status": check, "trip_date": "2026-08-10",
+                         "passenger_paid": net + 10})
     return tid
 
 

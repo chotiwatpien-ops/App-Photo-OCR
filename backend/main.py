@@ -223,7 +223,8 @@ def job_detail(job_id: int):
     j = db.get_job(job_id)
     if not j:
         raise HTTPException(404, "ไม่พบ job")
-    return j
+    # the bulk button's count leaves out what the server will not approve (approve_passing)
+    return {**j, "trips": [dict(t, customer_gap=db.customer_gap(t)) for t in j["trips"]]}
 
 
 # the figures arithmetic_check reads — editing any of them makes its old verdict stale
@@ -255,14 +256,14 @@ def patch_trip(trip_id: int, fields: dict):
         if new != t.get("check_status"):
             db.update_trip(trip_id, {"check_status": new})
             t = db.get_trip(trip_id)
-    return _with_conflict(t)
+    return _queue_row(t)
 
 
-def _with_conflict(row):
-    """The row plus why its two halves look like two trips (None when they do not), worked out
-    from the row as it is now: the note keeps the reading's words even after a person's edit has
-    settled the figures."""
-    return dict(row, halves_conflict=pipeline.halves_conflict(row))
+def _queue_row(row):
+    """The row plus what the queue says about it, worked out from the row as it is now: why its two
+    halves look like two trips (the note keeps the reading's words even after a person's edit has
+    settled the figures), and what the customer's file still lacks. None when nothing is wrong."""
+    return dict(row, halves_conflict=pipeline.halves_conflict(row), customer_gap=db.customer_gap(row))
 
 
 @app.post("/api/trips/{trip_id}/not-used")
@@ -364,6 +365,10 @@ def commit(job_id: int, force: bool = False):
     missing = [t["file_name"] for t in done if not t["trip_date"]]
     if missing:
         raise HTTPException(400, f"ยังไม่ได้ระบุวันที่: {', '.join(missing[:5])}")
+    gaps = [t for t in done if db.customer_gap(t)]
+    if gaps:
+        raise HTTPException(400, f"{db.customer_gap(gaps[0])} · {len(gaps)} แถว: "
+                                 f"{', '.join(t['file_name'] for t in gaps[:5])}")
     if any(t["status"] == "pending" for t in j["trips"]):
         raise HTTPException(400, "ยังอ่านไม่เสร็จ")
     # the same trip-key rule as the round and the อนุมัติ button (db.trip_key): approved anywhere
@@ -1345,7 +1350,7 @@ def trips_view(date_from: str = None, date_to: str = None, driver: str = None,
 
 @app.get("/api/review-queue")
 def review_queue():
-    return {"rows": [_with_conflict(r) for r in db.review_queue()]}
+    return {"rows": [_queue_row(r) for r in db.review_queue()]}
 
 
 @app.get("/api/review-queue/count")
@@ -1361,18 +1366,20 @@ def _why_waiting(r):
         return "fail"
     if r.get("check_status") != "pass":
         return "no_data"
+    if db.customer_gap(r):
+        return "nofare"
     return "nodate"
 
 
 @app.post("/api/review-queue/approve-passing")
 def approve_passing(job_id: int = None):
     """One click for the whole queue, or for one rider's rows with job_id: approve every waiting
-    row that passed the checks, is not a duplicate, and has a date. Anything the system is
-    unsure about stays put. The rider button used to call the whole-job commit instead, which
-    approved rows whose numbers did not add up without saying so."""
+    row that passed the checks, is not a duplicate, has a date and carries what the customer's
+    file needs. Anything the system is unsure about stays put. The rider button used to call the
+    whole-job commit instead, which approved rows whose numbers did not add up without saying so."""
     rows = [r for r in db.review_queue() if job_id is None or r.get("job_id") == job_id]
     ok = [r for r in rows if r.get("check_status") == "pass" and not r.get("duplicate_of")
-          and r.get("trip_date") and not r.get("seen_in_job")]
+          and r.get("trip_date") and not r.get("seen_in_job") and not db.customer_gap(r)]
     done, failed, ids = 0, [], []
     for r in ok:
         res = db.approve_trip(r["id"])
@@ -1390,6 +1397,24 @@ def approve_passing(job_id: int = None):
             reasons[why] = reasons.get(why, 0) + 1
     return {"approved": done, "skipped": len(rows) - len(ok), "failed": failed, "ids": ids,
             "reasons": reasons}
+
+
+@app.post("/api/review-queue/not-used-nofare")
+def not_used_nofare(week: str):
+    """ไม่ใช้งานนี้ for every row of one week that waits only for what the customer's file lacks
+    (the queue's 'ไม่มี Passenger Fare' chip). Fiat 2026-12-06: when no unfolded picture has come by
+    the close, one press instead of one per row. Each row goes through set_not_used like the single
+    button, so it stays under งานที่ไม่ได้ใช้ and can be put back."""
+    if db.week_closed(week):
+        raise HTTPException(409, "สัปดาห์นี้ปิดแล้ว แถวของสัปดาห์ที่ปิดแล้วไม่ถูกแตะ")
+    rows = [r for r in db.review_queue() if r.get("wk_from") == week and _why_waiting(r) == "nofare"]
+    _note("queue.not_used_nofare", f"week:{week}", trip_ids=[r["id"] for r in rows])
+    ids = [r["id"] for r in rows if db.set_not_used(r["id"], reason="ไม่มี Passenger Fare")]
+    _note(taken_out=len(ids))
+    _dup_cache.clear()
+    for jid in {r["job_id"] for r in rows}:
+        db.refresh_job_status(jid)
+    return {"taken_out": len(ids), "ids": ids, "skipped": len(rows) - len(ids)}
 
 
 @app.post("/api/trips/{trip_id}/approve")

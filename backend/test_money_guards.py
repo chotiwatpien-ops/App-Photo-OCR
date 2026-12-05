@@ -172,7 +172,8 @@ seq = iter(range(1, 99))
 def stitched(**data):
     n = next(seq)
     t = read(j11, f"2W-Win สมศรี = 12_{2 * n}+{2 * n + 1}_฿{data['net_earnings']:g}.jpg",
-             booking_code="A-" + "BCDEFGHJKM"[n] * 14, service_type="Saver Bike", **data)
+             booking_code="A-" + "BCDEFGHJKM"[n] * 14, service_type="Saver Bike",
+             **{"passenger_paid": data.get("passenger_total"), **data})
     db.update_trip(t["id"], {"trip_date": "2026-11-17"})
     return t
 

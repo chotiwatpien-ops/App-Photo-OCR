@@ -33,8 +33,8 @@ function fareWarning(t) {
   const p = n(t.passenger_total), base = n(t.base_fare)
   if (p === null || !base) return null
   const pct = Math.round(((p - base) / base) * 100)
-  if (pct > 35) return `Passenger Fare ${baht(p)} สูงกว่าค่ารอบ ${baht(base)} ถึง ${pct}% — ปกติไม่เกิน 35% ลองดูในรูปอีกครั้ง`
-  if (pct < -2) return `Passenger Fare ${baht(p)} ต่ำกว่าค่ารอบ ${baht(base)} ${-pct}% — ผู้โดยสารจ่ายน้อยกว่าที่คนขับได้ ลองดูในรูปอีกครั้ง`
+  if (pct > 35) return `Ride Fare ${baht(p)} สูงกว่าค่ารอบ ${baht(base)} ถึง ${pct}% — ปกติไม่เกิน 35% ลองดูในรูปอีกครั้ง`
+  if (pct < -2) return `Ride Fare ${baht(p)} ต่ำกว่าค่ารอบ ${baht(base)} ${-pct}% — ผู้โดยสารจ่ายน้อยกว่าที่คนขับได้ ลองดูในรูปอีกครั้ง`
   return null
 }
 
@@ -78,6 +78,10 @@ function why(t) {
     return { tone: 'warn', chip: 'ข้อมูลไม่ครบ', head: 'AI อ่านตัวเลขจากรูปได้ไม่ครบ',
              body: miss.length ? `ยังขาด ${miss.map((k) => th[k]).join(' · ')} — อ่านจากรูปแล้วกรอก` : 'อ่านจากรูปแล้วยืนยัน' }
   }
+  // the server's own reason (db.customer_gap), so the page and the refusal say the same thing
+  if (t.customer_gap) {
+    return { tone: 'warn', chip: 'ไม่มี Passenger Fare', head: 'ไม่มี Passenger Fare — ส่งลูกค้าไม่ได้', body: t.customer_gap }
+  }
   if (!t.trip_date) {
     return { tone: 'wait', chip: 'ไม่มีวันที่', head: 'ยังไม่รู้วันที่ของเที่ยวนี้', body: 'ใส่วันที่ก่อน ถึงจะอนุมัติได้' }
   }
@@ -89,6 +93,7 @@ function kind(t) {
   if (t.duplicate_of || t.seen_in_job) return 'dup'
   if (t.check_status === 'fail') return 'fail'
   if (t.check_status === 'no_data') return 'no_data'
+  if (t.customer_gap) return 'nofare'
   if (!t.trip_date) return 'nodate'
   return 'ready'
 }
@@ -104,6 +109,7 @@ const PILL = {
 function needed(t) {
   const need = {}
   if (!t.trip_date) need.trip_date = 'block'
+  if (n(t.passenger_paid) === null) need.passenger_paid = 'block'
   if (n(t.net_earnings) === null) need.net_earnings = 'want'
   if (n(t.base_fare) === null) need.base_fare = 'want'
   return need
@@ -360,10 +366,12 @@ const recall = () => { try { return Number(sessionStorage.getItem(PLACE)) } catc
 
 const CHIPS = [
   ['fail', 'ตัวเลขไม่ลงตัว', PILL.warn], ['dup', 'สงสัยว่าซ้ำ', PILL.danger], ['no_data', 'ข้อมูลไม่ครบ', PILL.warn],
-  ['nodate', 'ไม่มีวันที่', PILL.wait], ['ready', 'ผ่าน รอกด', PILL.ok],
+  ['nofare', 'ไม่มี Passenger Fare', PILL.warn], ['nodate', 'ไม่มีวันที่', PILL.wait], ['ready', 'ผ่าน รอกด', PILL.ok],
 ]
 const isPart2 = (t) => (t.note || '').startsWith('รวม 2 รูป')
-const passing = (t) => t.check_status === 'pass' && !t.duplicate_of && t.trip_date && !t.seen_in_job
+const passing = (t) => t.check_status === 'pass' && !t.duplicate_of && t.trip_date && !t.seen_in_job && !t.customer_gap
+/** Why the approve button is off for this row, or '' when it can be pressed. */
+const cannotApprove = (t) => (!t.trip_date ? 'ใส่วันที่ก่อน' : t.customer_gap ? 'กรอก Passenger Fare ก่อน' : '')
 
 export default function ReviewQueue({ onOpenJob, onCount }) {
   const [rows, setRows] = useState(null)
@@ -453,7 +461,7 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
     const ok = rows.filter(passing)
     if (!ok.length) return setMsg('ไม่มีแถวที่ตัวเลขผ่านให้อนุมัติ')
     if (!(await ask({
-      text: `อนุมัติ ${ok.length} แถวที่ตัวเลขผ่านการตรวจทั้งหมด?\n\nแถวที่ระบบไม่แน่ใจ (ตัวเลขไม่ลงตัว / สงสัยว่าซ้ำ / ไม่มีวันที่) จะยังอยู่ในคิว`,
+      text: `อนุมัติ ${ok.length} แถวที่ตัวเลขผ่านการตรวจทั้งหมด?\n\nแถวที่ระบบไม่แน่ใจ (ตัวเลขไม่ลงตัว / สงสัยว่าซ้ำ / ไม่มี Passenger Fare / ไม่มีวันที่) จะยังอยู่ในคิว`,
       confirm: `อนุมัติ ${ok.length} แถว`,
       danger: true,
     }))) return
@@ -482,6 +490,21 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
       drop(new Set(r.ids || []))
       const left = r.skipped + (r.failed?.length || 0)
       bulkDone(`อนุมัติ ${fmt(r.approved)} แถวของ ${name} แล้ว` + (left ? ` · เหลือรอตรวจ ${fmt(left)} แถว` : ''), r.failed)
+    } catch (e) { setMsg(e.message) } finally { setBusy(false) }
+  }
+
+  // the close: no unfolded picture came, so the week's rows without the fare come out in one press
+  const notUsedNofare = async (wk, count) => {
+    if (!(await ask({
+      text: `ไม่ใช้ ${count} แถวของสัปดาห์ ${day(wk)} ที่ไม่มี Passenger Fare?\n\nใช้เมื่อไม่มีรูปที่กางหัวข้อ 'ค่าโดยสารของผู้โดยสารทั้งหมด' ส่งมาแล้ว — แถวจะไม่อยู่ในไฟล์ แต่ยังอยู่ในระบบ ดูและเอากลับเข้าคิวได้ที่ "งานที่ไม่ได้ใช้"`,
+      confirm: `ไม่ใช้ ${count} แถว`,
+      danger: true,
+    }))) return
+    setBusy(true)
+    try {
+      const r = await api.notUsedNofare(wk)
+      drop(new Set(r.ids || []))
+      setMsg(''); setInfo(`เอาออกจากงาน ${fmt(r.taken_out)} แถวแล้ว`)
     } catch (e) { setMsg(e.message) } finally { setBusy(false) }
   }
 
@@ -529,7 +552,7 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
   }, [shown, at])
 
   const counts = useMemo(() => {
-    const c = { fail: 0, no_data: 0, dup: 0, nodate: 0, ready: 0 }
+    const c = { fail: 0, no_data: 0, dup: 0, nofare: 0, nodate: 0, ready: 0 }
     for (const t of rows || []) if (!week || t.wk_from === week) c[kind(t)]++
     return c
   }, [rows, week])
@@ -552,6 +575,10 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
   }
   const chips = CHIPS.filter(([k]) => counts[k] > 0)
   const ready = rows.filter(passing).length
+  // the week the bulk 'not used' acts on: the one picked, or the only week holding such rows
+  const nofareWeeks = [...new Set(rows.filter((t) => kind(t) === 'nofare').map((t) => t.wk_from))]
+  const nofareWeek = week || (nofareWeeks.length === 1 ? nofareWeeks[0] : '')
+  const nofareCount = rows.filter((t) => kind(t) === 'nofare' && t.wk_from === nofareWeek).length
 
   return (
     <div className="flex flex-col gap-4">
@@ -578,6 +605,15 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
                 </button>
               ))}
               {only && <button onClick={() => setOnly('')} className="min-h-8 text-sm text-accent hover:underline px-1">ดูทุกเหตุผล</button>}
+            </div>
+          )}
+          {only === 'nofare' && (
+            <div className="flex flex-wrap items-center gap-2 mt-1.5">
+              <button onClick={() => notUsedNofare(nofareWeek, nofareCount)} disabled={busy || !nofareCount}
+                className="min-h-9 rounded-lg border border-danger-bg bg-white hover:bg-danger-bg text-danger-ink px-3 text-sm disabled:opacity-40">
+                {nofareCount ? `ไม่ใช้ทุกแถวที่ไม่มี Passenger Fare ของสัปดาห์ ${day(nofareWeek)} (${fmt(nofareCount)})` : 'ไม่ใช้ทุกแถวที่ไม่มี Passenger Fare'}
+              </button>
+              {!nofareWeek && <span className="text-sm text-muted">เลือกสัปดาห์ก่อน</span>}
             </div>
           )}
         </div>
@@ -678,7 +714,7 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
                     </div>
                     {warn && <p className="text-sm rounded-xl bg-warn-bg text-warn-ink px-3.5 py-2.5">{warn}</p>}
                     {asks > 0 && (
-                      <p className={`text-sm rounded-lg px-3 py-2 ${need.trip_date ? 'bg-danger-bg text-danger-ink' : 'bg-warn-bg text-warn-ink'}`}>
+                      <p className={`text-sm rounded-lg px-3 py-2 ${Object.values(need).includes('block') ? 'bg-danger-bg text-danger-ink' : 'bg-warn-bg text-warn-ink'}`}>
                         ต้องกรอก {asks} ช่องที่ไฮไลต์ไว้<span className="hidden lg:inline"> — กด E ไปช่องแรกได้เลย</span>
                       </p>
                     )}
@@ -705,13 +741,18 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
                           : `ยังต่างอยู่ ${baht(Math.abs(m.diff))} (รวมได้ ${baht(m.sum)} แต่คุณได้รับ ${baht(m.net)})`}
                       </p>
                     )}
-                    <Field label="Passenger Fare" value={cur.passenger_total} order="6"
-                      onSave={(v) => edit(cur, 'passenger_total', v)} onApprove={() => approve(cur)}
-                      hint="ยอดที่ Grab คิดค่าบริการ ไม่ใช่ยอดรวมที่ผู้โดยสารจ่าย" />
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field label="Passenger Fare" value={cur.passenger_paid} need={need.passenger_paid} order="6"
+                        onSave={(v) => edit(cur, 'passenger_paid', v)} onApprove={() => approve(cur)}
+                        hint="ยอดที่ผู้โดยสารชำระ — ช่อง Passenger Fare ในไฟล์ลูกค้า" />
+                      <Field label="Ride Fare" value={cur.passenger_total} order="7"
+                        onSave={(v) => edit(cur, 'passenger_total', v)} onApprove={() => approve(cur)}
+                        hint="ยอดที่ Grab คิดค่าบริการ ไม่ใช่ยอดรวมที่ผู้โดยสารจ่าย" />
+                    </div>
 
                     {/* on a phone these live in the bar above the tab bar instead, inside thumb reach */}
                     <div className="hidden lg:flex items-center gap-2.5 pt-3 border-t border-line-soft">
-                      <button onClick={() => approve(cur)} disabled={!cur.trip_date} title={cur.trip_date ? 'อนุมัติ (A)' : 'ต้องใส่วันที่ก่อน'}
+                      <button onClick={() => approve(cur)} disabled={!!cannotApprove(cur)} title={cannotApprove(cur) || 'อนุมัติ (A)'}
                         className="min-h-11 px-6 rounded-lg bg-accent hover:bg-accent-hover text-white text-[15px] font-semibold disabled:opacity-40">
                         อนุมัติ
                       </button>
@@ -773,9 +814,9 @@ export default function ReviewQueue({ onOpenJob, onCount }) {
             <div className="grid grid-cols-[1fr_1fr_2fr] gap-2">
               <button onClick={() => remove(cur)} className="min-h-12 rounded-xl border border-danger-bg text-danger-ink text-[15px]">ไม่ใช้งานนี้</button>
               <button onClick={skip} disabled={shown.indexOf(cur) >= shown.length - 1} className="min-h-12 rounded-xl border border-line text-[15px] disabled:opacity-40">ข้าม</button>
-              <button onClick={() => approve(cur)} disabled={!cur.trip_date}
+              <button onClick={() => approve(cur)} disabled={!!cannotApprove(cur)}
                 className="min-h-12 rounded-xl bg-accent text-white text-base font-semibold disabled:opacity-40">
-                {cur.trip_date ? 'อนุมัติ' : 'ใส่วันที่ก่อน'}
+                {cannotApprove(cur) || 'อนุมัติ'}
               </button>
             </div>
           </div>

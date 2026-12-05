@@ -46,7 +46,7 @@ hold = db.create_job(HOLDING_RIDER, "Trips", A, rw.week_end(A))
 with db.engine.begin() as c:
     def row(**kw):
         return c.execute(insert(db.trips).values(**{
-            "status": "done", "committed": 1, "check_status": "pass", "trip_date": A,
+            "status": "done", "committed": 1, "check_status": "pass", "trip_date": A, "passenger_paid": 99,
             "file_name": "x.jpg", **kw})).inserted_primary_key[0]
     row(job_id=somchai, service_type="Standard Bike", booking_code="A-OLD1", base_fare=30,
         net_earnings=30, distance_km=3.0, customer_image="WK34-สมชาย1.jpg")
@@ -153,11 +153,11 @@ grp = root / "exports" / "2026-W34" / "2 W Standard"
 src = root / "staged" / "clash.jpg"
 src.write_bytes(b"jpeg:clash")
 with db.engine.begin() as c:
-    old_row = c.execute(insert(db.trips).values(job_id=one, status="done", committed=1, check_status="pass",
+    old_row = c.execute(insert(db.trips).values(job_id=one, status="done", committed=1, check_status="pass", passenger_paid=99,
                                                 trip_date=A, file_name="o.jpg", service_type="Standard Bike",
                                                 booking_code="A-ONE1", base_fare=39, net_earnings=39,
                                                 distance_km=3.9, customer_image="WK34-11.jpg")).inserted_primary_key[0]
-    clash = c.execute(insert(db.trips).values(job_id=one, status="done", committed=1, check_status="pass",
+    clash = c.execute(insert(db.trips).values(job_id=one, status="done", committed=1, check_status="pass", passenger_paid=99,
                                               trip_date=A, file_name="c.jpg", service_type="Standard Bike",
                                               booking_code="A-ONE2", base_fare=32, net_earnings=32,
                                               distance_km=3.2, customer_image="WK34-11.jpg",
@@ -184,11 +184,11 @@ with db.engine.begin() as c:
         src.write_bytes(b"jpeg:" + pic.encode())
         (cgrp / pic).write_bytes(b"delivered " + pic.encode())
         return c.execute(insert(db.trips).values(
-            job_id=job, status="done", committed=1, check_status="pass", trip_date=day,
+            job_id=job, status="done", committed=1, check_status="pass", passenger_paid=99, trip_date=day,
             file_name=pic, service_type="Standard Bike", booking_code=code, base_fare=fare,
             net_earnings=fare, distance_km=fare / 10, customer_image=pic,
             source_url=f"https://drive.google.com/file/d/{src}/view", **kw)).inserted_primary_key[0]
-    c.execute(insert(db.trips).values(job_id=muang, status="done", committed=1, check_status="pass",
+    c.execute(insert(db.trips).values(job_id=muang, status="done", committed=1, check_status="pass", passenger_paid=99,
                                       trip_date=D, file_name="m.jpg", service_type="Standard Bike",
                                       booking_code="D-M1", base_fare=70, net_earnings=70, distance_km=7.0,
                                       customer_image="WK33-ม่วง1.jpg"))
@@ -239,7 +239,7 @@ egrp_b.mkdir(parents=True)
 with db.engine.begin() as c:
     def erow(job, pic, code, cat_dir):
         (cat_dir / pic).write_bytes(b"pic " + pic.encode())
-        return c.execute(insert(db.trips).values(job_id=job, status="done", committed=1, check_status="pass",
+        return c.execute(insert(db.trips).values(job_id=job, status="done", committed=1, check_status="pass", passenger_paid=99,
                                                  trip_date=E, file_name="e.jpg", service_type="Saver Bike",
                                                  booking_code=code, base_fare=20, net_earnings=20,
                                                  customer_image=pic)).inserted_primary_key[0]

@@ -911,6 +911,23 @@ SUSPECT = "สงสัยว่าซ้ำ"     # same_trip.SUSPECT: a note ca
 KEPT = "กู้คืนโดยผู้ใช้"    # a person said "not a repeat": the round leaves the row to people from then on
 NOT_USED = "คนกดไม่ใช้"     # a person took this row out of the work; see set_not_used
 
+# What a row must carry before it may go to the customer, with the reason the queue shows when it
+# does not. Passenger Fare (THB) in the customer's file is passenger_paid, and a slip taken with
+# 'ค่าโดยสารของผู้โดยสารทั้งหมด' folded shut does not print it: nothing on the picture gives it
+# back (passenger_total guessed it right on 28% of cars). Fiat 2026-12-06: such a trip is never
+# approved, by the round or by a person, until someone types the figure from an unfolded picture.
+CUSTOMER_REQUIRED = (
+    ("passenger_paid", "ไม่มี Passenger Fare (ยอดที่ผู้โดยสารชำระ) — หัวข้อ 'ค่าโดยสารของผู้โดยสารทั้งหมด' "
+                       "พับไว้ในรูป: ขอรูปที่กางหัวข้อแล้วกรอกยอด หรือกดไม่ใช้งานนี้"),
+)
+
+
+def customer_gap(row):
+    """Why this row cannot go to the customer (the reason of the first field CUSTOMER_REQUIRED names
+    that it lacks), or None. Every approve path, the round's release sweep and the close's audit
+    ask this one question."""
+    return next((why for field, why in CUSTOMER_REQUIRED if row.get(field) is None), None)
+
 
 def trip_key(row):
     """The one answer to 'is this the same trip?': two rows are the same trip when their keys are
@@ -1182,10 +1199,11 @@ def _approved_at_fares(c, week, fares):
                jobs.c.date_from == week[0], jobs.c.date_to == week[1])).mappings().all()]
 
 
-def set_not_used(trip_id):
+def set_not_used(trip_id, reason="ไม่ใช่งาน"):
     """A person takes a waiting row out of the work. Nothing is removed (Fiat 2026-11-18: nothing
     is deleted, so everything stays visible): a repeat is parked as 'duplicate', anything else is
-    'voided', and the row keeps its note, its picture and its way back (restore_discarded).
+    'voided' with `reason` on its note, and the row keeps its note, its picture and its way back
+    (restore_discarded).
 
     Returns the new status, or None when the row is not one a person can take out."""
     import same_trip
@@ -1206,7 +1224,7 @@ def set_not_used(trip_id):
         if not twin and r["base_fare"] is not None:
             twin = same_trip.find_twin(dict(r), _approved_at_fares(c, week, [r["base_fare"]]))[0]
         status = "duplicate" if twin else "voided"
-        why = f"{NOT_USED}: ซ้ำกับ {twin['file_name']}" if twin else f"{NOT_USED}: ไม่ใช่งาน"
+        why = f"{NOT_USED}: ซ้ำกับ {twin['file_name']}" if twin else f"{NOT_USED}: {reason}"
         c.execute(update(trips).where(trips.c.id == trip_id)
                   .values(status=status, note=f"{why} | {r['note']}" if r["note"] else why))
         # Only a row that is no trip at all frees what was held against it. A repeat leaves its
@@ -1252,8 +1270,8 @@ def _hold_suspects(c, job_id, rows):
 
 
 def auto_approve_job(job_id, fresh_ids=()) -> dict:
-    """Commit rows that passed every check (✓, not a duplicate, booking code unseen);
-    leave the rest for a person. Returns {approved, flagged}.
+    """Commit rows that passed every check (✓, not a duplicate, booking code unseen, nothing the
+    customer's file needs missing); leave the rest for a person. Returns {approved, flagged}.
 
     fresh_ids = trips read in THIS round. A top half among them that has no lower half yet is
     held back for one round: Ops often drops the second screenshot moments later, and approving
@@ -1274,7 +1292,7 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                                 trips.c.trip_time, trips.c.kind,
                                 trips.c.net_earnings, trips.c.base_fare, trips.c.file_name,
                                 trips.c.note, trips.c.distance_km, trips.c.pickup_text,
-                                trips.c.dropoff_text)
+                                trips.c.dropoff_text, trips.c.passenger_paid)
                          .where(trips.c.job_id == job_id, trips.c.status == "done",
                                 trips.c.committed == 0)).mappings().all()
         paired = {r[0] for r in c.execute(select(trips.c.merged_into)
@@ -1302,6 +1320,7 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                   # lower halves are handled by mark_orphan_bottom_duplicates() above: the
                   # ones matching a counted trip carry duplicate_of and are excluded here.
                   and not _is_repeat(r, seen)
+                  and not customer_gap(r)
                   # a person put it back: they approve it, the round does not decide for them
                   and KEPT not in (r["note"] or "")
                   # a top half read this very round with no lower half yet: wait one round
@@ -1354,6 +1373,37 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                   .values(status="committed" if remaining == 0 else "review"))
         return {"approved": len(ok_ids), "flagged": len(rows) - len(ok_ids),
                 "discarded": discarded}
+
+
+def release_without_customer_fields(week_froms) -> list:
+    """Approved rows of these weeks (their Mondays: the open ones, free_dup_seats.week_is_open) that
+    lack what the customer's file needs (customer_gap) go back to the queue: committed=0, the reason
+    added to the note, nothing else touched. Rows the round approved before the rule existed (W49:
+    69) come back this way. A closed week is never touched, even when named. Running it again finds
+    nothing, since a row back in the queue cannot be approved without the field.
+    Returns [(trip id, job id), ...] released."""
+    weeks = list(week_froms)
+    if not weeks:
+        return []
+    missing = or_(*(trips.c[f].is_(None) for f, _why in CUSTOMER_REQUIRED))
+    with engine.begin() as c:
+        rows = c.execute(select(trips.c.id, trips.c.job_id, *(trips.c[f] for f, _why in CUSTOMER_REQUIRED))
+                         .select_from(trips.join(jobs, jobs.c.id == trips.c.job_id))
+                         .where(trips.c.committed == 1, trips.c.status == "done", missing,
+                                jobs.c.date_from.in_(weeks),
+                                jobs.c.date_from.not_in(select(week_locks.c.date_from)))).mappings().all()
+        by_why = {}
+        for r in rows:
+            by_why.setdefault(customer_gap(r), []).append(r["id"])
+        for why, ids in by_why.items():
+            c.execute(update(trips).where(trips.c.id.in_(ids))
+                      .values(committed=0,
+                              note=func.coalesce(trips.c.note + " | ", "") + f"กลับเข้าคิว: {why}"))
+        job_ids = {r["job_id"] for r in rows}
+        if job_ids:
+            c.execute(update(jobs).where(jobs.c.id.in_(job_ids), jobs.c.status == "committed")
+                      .values(status="review"))
+    return [(r["id"], r["job_id"]) for r in rows]
 
 
 def record_batch(name, model, trip_ids, run_id=None) -> None:
@@ -2260,7 +2310,8 @@ def approve_trip(trip_id) -> dict:
     with engine.begin() as c:
         t = c.execute(select(trips.c.id, trips.c.job_id, trips.c.status, trips.c.trip_date,
                              trips.c.booking_code, trips.c.base_fare, trips.c.trip_time,
-                             trips.c.distance_km, trips.c.pickup_text, trips.c.dropoff_text)
+                             trips.c.distance_km, trips.c.pickup_text, trips.c.dropoff_text,
+                             trips.c.passenger_paid)
                       .where(trips.c.id == trip_id)).mappings().first()
         if not t:
             return {"error": "not found"}
@@ -2268,6 +2319,8 @@ def approve_trip(trip_id) -> dict:
             return {"error": "ยังอ่านไม่เสร็จ"}
         if not t["trip_date"]:
             return {"error": "ยังไม่ได้ระบุวันที่"}
+        if gap := customer_gap(t):
+            return {"error": gap}
         # money guard: this trip is already approved in the same week — approving it again is the
         # exact path that put 52 duplicate rows in the workbook. Any rider, as the round counts a
         # repeat (customer 2026-09-14); it checked the same rider only until verify-duplicate-guard

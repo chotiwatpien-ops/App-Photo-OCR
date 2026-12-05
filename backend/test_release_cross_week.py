@@ -33,7 +33,7 @@ def trip(job, name, code=None, status="done", committed=0, base=50, when="10:00"
         return c.execute(db.trips.insert().values(
             job_id=job, file_name=name, status=status, committed=committed, booking_code=code,
             base_fare=base, net_earnings=base, trip_time=when, trip_date="2026-09-08",
-            check_status="pass", **kw)).inserted_primary_key[0]
+            check_status="pass", **{"passenger_paid": base + 10, **kw})).inserted_primary_key[0]
 
 
 old_job = db.create_job("มารือ", "Trips", *W36)
