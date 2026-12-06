@@ -29,22 +29,32 @@ Three steps, each its own run:
 --take-from <Monday> fills the same gaps with trips already filed in another week (Ops 2026-09-27:
 W39's Standard Bike finishes W34). The plan and the rules are the same; the rows come from that
 week's riders instead of the waiting job, and their delivered pictures leave its Exports folder.
+
+--replace-nofare --take-from <Monday> swaps every trip of --weeks without Passenger Fare for a trip
+of that week, under the same rider (Fiat 2026-12-06, W47 and W48 from W49): see the section below.
+
+    python refill_weeks.py --weeks 2026-11-16,2026-11-23 --take-from 2026-11-30 --replace-nofare
+    python refill_weeks.py --weeks 2026-11-16,2026-11-23 --take-from 2026-11-30 --replace-nofare --apply
 """
 import argparse
 import hashlib
+import io
 import re
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from sqlalchemy import select, update
 
 import config
 import db
+import order_id
+import same_trip
 from file_after_read import GROUP_OF, HOLDING_RIDER, room_left
 from ingest import week_label
-from pipeline import _number_in, car_is_standard
+from pipeline import _number_in, car_is_standard, halves_conflict
 import stitch
 from week_phase3 import codes_agree, norm_code, week_rows
 
@@ -629,6 +639,374 @@ def plan_workbook(planned):
     return buf.getvalue()
 
 
+# ---------------------------------------------------------------- trips without Passenger Fare --
+# Fiat 2026-12-06: every trip of W47 and W48 without Passenger Fare leaves the file the customer was
+# sent, and a trip of W49 takes its place under the same rider, of the same Service Type, on the
+# same day, with a picture numbered after the rider's last one. Both weeks go to the customer again
+# whole, with a sheet of what left and what came in. W49 runs short and fills from W50 later.
+# Everything is read back from the rows, so a second run sees what the first one did.
+FIX = "งานแก้"
+OUT_WHY = "ไม่มี Passenger Fare"
+IN_MARK = re.compile(rf"{FIX} (\S+): แทน #(\d+)")
+CAME_FROM = re.compile(r"โยกจาก (\S+): ([^|]*)/([^/|]+?)(?: \||$)")     # take_from's note
+SERVICE = {"2 W Saver": "Saver Bike", "2 W Standard": "Standard Bike", "4 W Standard": "Standard Car"}
+
+
+@dataclass
+class Slot:
+    """One trip without Passenger Fare leaving a delivered week, and the trip taking its place."""
+    week: str                      # Monday of the week it leaves
+    out: dict                      # the row leaving: status 'done' until --apply, then 'voided'
+    group: str                     # its vehicle group by Service Type, as the customer counts
+    into: dict | None = None       # the row taking its place
+    name: str | None = None        # the picture name that row takes (its Order ID from W46 on)
+    why: str | None = None         # why no row takes its place
+    done: bool = False             # `into` sits in the week already (an earlier --apply)
+
+
+def _group(r):
+    return GROUP_OF.get(car_is_standard((r.get("service_type") or "").strip())) or (r.get("category") or "").strip()
+
+
+def _rows_where(d_from, *where):
+    t, j = db.trips.c, db.jobs.c
+    with db.engine.begin() as c:
+        return [dict(r) for r in c.execute(
+            select(*db.TRIP_COLS, j.driver_name, j.category)
+            .select_from(db.trips.join(db.jobs, j.id == t.job_id))
+            .where(j.date_from == d_from, j.date_to == week_end(d_from), *where)
+            .order_by(t.id)).mappings().all()]
+
+
+def no_fare_slots(weeks):
+    """[Slot] for every row of `weeks` without Passenger Fare: the ones still in the file, then the
+    ones an earlier --apply took out, each with the row that took its place when there is one."""
+    slots = []
+    for d in weeks:
+        wk = week_label(d)
+        rows = week_rows(d, week_end(d))
+        took = {}
+        for r in rows:
+            m = IN_MARK.search(r.get("note") or "")
+            if m and m.group(1) == wk:
+                took[int(m.group(2))] = r
+        gone = _rows_where(d, db.trips.c.status == "voided", db.trips.c.note.like(f"{FIX} {wk}: {OUT_WHY}%"))
+        for r in [r for r in rows if db.customer_gap(r)] + gone:
+            into = took.get(r["id"])
+            slots.append(Slot(d, r, _group(r), into, into and into.get("customer_image"), done=into is not None))
+    return slots
+
+
+def delivered(drive, exports_id, d_from):
+    """{(group folder, picture name): file id} of a week's customer pictures, with the ones an
+    earlier run moved into its _โยกไปงานแก้ under (TAKEN_DIR, name)."""
+    top = next((f["id"] for f in drive.list_folders(exports_id) if f["name"].strip() == week_label(d_from)), None)
+    out = {}
+    for g in (drive.list_folders(top) if top else []):
+        name = g["name"].strip()
+        if not name.startswith("_") or name == TAKEN_DIR:
+            out.update({(name, i["name"]): i["id"] for i in drive.list_images(g["id"])})
+    return out
+
+
+def _picture(pics, r):
+    """(file id, still in its group folder) of a row's customer picture, or None."""
+    name = r.get("customer_image")
+    fid = pics.get(((r.get("category") or "").strip(), name))
+    if fid:
+        return fid, True
+    fid = pics.get((TAKEN_DIR, name))
+    return (fid, False) if fid else None
+
+
+def no_fare_sources(src, groups, pics):
+    """({group: [row, ...]}, Counter of why not): the rows of week `src` that can go to the customer
+    as they are, in the order take_from hands them out (the rider with the most rows first)."""
+    out, skipped = defaultdict(list), Counter()
+    for r in take_from(src, groups):
+        why = (OUT_WHY if db.customer_gap(r) else
+               "ตัวเลขไม่ผ่านการตรวจ" if r.get("check_status") != "pass" else
+               "สองครึ่งเงินไม่ตรงกัน" if halves_conflict(r) else
+               "ไม่พบรูปที่ส่งลูกค้าบน Drive" if not _picture(pics, r) else None)
+        if why:
+            skipped[why] += 1
+        else:
+            out[_group(r)].append(r)
+    return out, skipped
+
+
+def fresh_name(rider, d_from, trip_date, used, ids):
+    """A picture name no row of the week has ever held, added to `used`. From ORDER_ID_FROM it is
+    the rider's Order ID for that day, numbered after the day's highest — the row that left counts,
+    so its number is never given again; otherwise the week-and-number name after the rider's highest."""
+    did = ids.get(rider) if order_id.applies(d_from) else None
+    if did and trip_date:
+        day = order_id.stamp(trip_date)
+        seq = 1 + max((p[2] for p in map(order_id.parse, used) if p and p[:2] == (did, day)), default=0)
+        name = order_id.picture_name(did, trip_date, seq)
+        if seq <= 99 and name not in used:
+            used.add(name)
+            return name
+    wkn = f"WK{date.fromisoformat(d_from).isocalendar()[1]:02d}"
+    return next_name(rider, wkn, {k for k in (_number_in(x, rider, wkn) for x in used) if k}, used)
+
+
+def plan_no_fare(weeks, src, pics):
+    """(slots, skipped, repeats). Each slot with no row in its place gets the next row of week `src`
+    in its group that is no trip `weeks` hold already, the rows that left included, and the name its
+    picture will take. repeats: [(source row, the row it repeats)] passed over on the way."""
+    slots = no_fare_slots(weeks)
+    todo = [s for s in slots if not s.into]
+    sources, skipped = no_fare_sources(src, {s.group for s in todo}, pics)
+    held = [r for d in weeks for r in week_rows(d, week_end(d))] + [s.out for s in slots if s.out["status"] != "done"]
+    seen, fares = Seen(held), defaultdict(list)
+    for r in held:
+        if r.get("base_fare") is not None:
+            fares[round(r["base_fare"], 2)].append(r)
+    used = {d: {r["customer_image"] for r in _rows_where(d, db.trips.c.customer_image.isnot(None))} for d in weeks}
+    ids = db.driver_ids()
+    queue = {g: deque(rs) for g, rs in sources.items()}
+    repeats = []
+    for s in todo:
+        q = queue.get(s.group, deque())
+        while q:
+            r = q.popleft()
+            other = seen.repeat_of(r) or (r.get("base_fare") is not None
+                                          and same_trip.find_twin(r, fares[round(r["base_fare"], 2)])[0])
+            if other:
+                repeats.append((r, other))
+                continue
+            seen.add(r)
+            if r.get("base_fare") is not None:
+                fares[round(r["base_fare"], 2)].append(r)
+            s.into = r
+            s.name = fresh_name(s.out["driver_name"], s.week, s.out["trip_date"], used[s.week], ids)
+            break
+        else:
+            s.why = f"{week_label(src)} ไม่มีงาน {SERVICE.get(s.group, s.group)} ที่ใช้แทนได้เหลือแล้ว"
+    return slots, skipped, repeats
+
+
+def apply_no_fare(drive, exports_id, slots, src, pics, log=print):
+    """Each slot whole, in turn: the new picture first, the source week's picture into its
+    _โยกไปงานแก้, then both rows in one transaction, so a run stopped anywhere leaves rows the next
+    plan reads the same way. The row that leaves is voided, never deleted. A source row someone
+    changed since the plan read it stays where it is, and so does its slot. Returns (out, in)."""
+    t = db.trips.c
+    folders = {}
+
+    def folder(*path):
+        if path not in folders:
+            folders[path] = drive.ensure_folder(folder(*path[:-1]) if len(path) > 1 else exports_id, path[-1])
+        return folders[path]
+
+    gone = put = 0
+    for s in slots:
+        if s.done or (s.out["status"] != "done" and not s.into):
+            continue
+        wk = week_label(s.week)
+        if s.into:
+            fid, in_group = _picture(pics, s.into)
+            drive.upload_file(folder(wk, (s.out.get("category") or "อัปโหลดมือ").strip()), s.name,
+                              drive.download(fid), "image/jpeg")
+            if in_group:
+                drive.move_file(fid, folder(week_label(src), TAKEN_DIR))
+        tag = f"แทนด้วย #{s.into['id']}" if s.into else ""
+        with db.engine.begin() as c:
+            if s.into:
+                if not c.execute(update(db.trips).where(t.id == s.into["id"], t.status == "done", t.committed == 1,
+                                                        t.job_id == s.into["job_id"]).values(
+                        job_id=s.out["job_id"], trip_date=s.out["trip_date"], customer_image=s.name, committed=1,
+                        note=f"{s.into['note']} | {FIX} {wk}: แทน #{s.out['id']} · {s.group}")).rowcount:
+                    log(f"  ⚠ #{s.into['id']} เปลี่ยนไปหลังอ่านแผน — ไม่ได้โยก ช่องของ #{s.out['id']} รอรอบหน้า")
+                    continue
+                c.execute(update(db.ingested_files).where(db.ingested_files.c.trip_id == s.into["id"])
+                          .values(job_id=s.out["job_id"]))
+                put += 1
+            if s.out["status"] == "done":
+                note = f"{FIX} {wk}: {OUT_WHY} — เอาออกจากไฟล์ที่ส่งลูกค้า" + (f" · {tag}" if tag else "")
+                c.execute(update(db.trips).where(t.id == s.out["id"], t.status == "done").values(
+                    status="voided", committed=0, note=note + (f" | {s.out['note']}" if s.out.get("note") else "")))
+                gone += 1
+            else:
+                c.execute(update(db.trips).where(t.id == s.out["id"]).values(note=t.note + f" | {FIX} {wk}: {tag}"))
+    return gone, put
+
+
+def _order(name):
+    return order_id.of_picture(name) or name
+
+
+def _came_from(r):
+    """(week label, rider, picture) a row was taken from, as take_from wrote it on its note."""
+    m = CAME_FROM.match((r or {}).get("note") or "")
+    return m.groups() if m else (None, None, None)
+
+
+def _state(s):
+    if s.done:
+        return "ทำแล้ว"
+    if s.into:
+        return "จะแทน"
+    return "จะเอาออก (ไม่มีงานมาแทน)" if s.out["status"] == "done" else "เอาออกแล้ว (ยังไม่มีงานมาแทน)"
+
+
+def _sheet(wb, title, head, rows, widths):
+    from openpyxl.styles import Font
+    ws = wb.create_sheet(title)
+    ws.append(head)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in rows:
+        ws.append(r)
+    for i, w in enumerate(widths):
+        ws.column_dimensions[chr(65 + i)].width = w
+    ws.freeze_panes = "A2"
+
+
+CHANGE_COLS = ["สัปดาห์", "Service Type", "Driver Name", "Driver ID", "วันที่", "Order ID ที่เอาออก", "เหตุผล",
+               "Order ID ที่ใส่แทน", "Service Type ที่ใส่แทน", "Passenger Fare (THB) ที่ใส่แทน", "Order ID เดิม"]
+
+
+def change_sheet(data, slots):
+    """The week's file with a sheet of every trip that left it and the trip in its place."""
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    ids = db.driver_ids()
+    rows = []
+    for s in sorted(slots, key=lambda s: (s.group, s.out.get("driver_name") or "", s.out.get("trip_date") or "", s.out["id"])):
+        o, n = s.out, s.into or {}
+        was, _rider, pic = _came_from(n)
+        rows.append([week_label(s.week), SERVICE.get(s.group, s.group), o.get("driver_name"), ids.get(o.get("driver_name")),
+                     o.get("trip_date"), _order(o.get("customer_image")), OUT_WHY, _order(n.get("customer_image")),
+                     n.get("service_type"), n.get("passenger_paid"), f"{was} {_order(pic)}" if was else None])
+    _sheet(wb, FIX, CHANGE_COLS, rows, (10, 14, 22, 9, 11, 16, 20, 16, 14, 12, 26))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def no_fare_workbook(slots, skipped, repeats, src):
+    """The plan for a person to read before --apply: every slot and what happens to it."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    by = defaultdict(list)
+    for s in slots:
+        by[(s.week, s.group)].append(s)
+    _sheet(wb, "สรุป", ["สัปดาห์", "Service Type", "ไม่มี Passenger Fare", "มีงานมาแทน", "ว่าง", "ทำแล้ว"],
+           [[week_label(d), SERVICE.get(g, g), len(ss), sum(1 for s in ss if s.into), sum(1 for s in ss if not s.into),
+             sum(s.done for s in ss)] for (d, g), ss in sorted(by.items())]
+           + [[], [f"{week_label(src)} ใช้แทนไม่ได้", "", "จำนวน"]] + [[k, "", v] for k, v in skipped.most_common()]
+           + [["ซ้ำกับงานในสัปดาห์ที่แก้", "", len(repeats)]], (30, 14, 18, 12, 8, 8))
+    ids = db.driver_ids()
+    rows = []
+    for s in slots:
+        o, n = s.out, s.into or {}
+        was, rider, pic = _came_from(n)
+        rows.append([week_label(s.week), SERVICE.get(s.group, s.group), o.get("driver_name"), ids.get(o.get("driver_name")),
+                     o["id"], _order(o.get("customer_image")), o.get("trip_date"), o.get("service_type"), _state(s),
+                     n.get("id"), was, rider, _order(pic), n.get("service_type"), n.get("passenger_paid"),
+                     _order(s.name), s.why])
+    _sheet(wb, "รายการ", ["สัปดาห์", "Service Type", "ไรเดอร์", "Driver ID", "id ที่เอาออก", "Order ID ที่เอาออก", "วันที่",
+                          "Service Type ที่เอาออก", "ผล", "id ที่มาแทน", "มาจาก", "ไรเดอร์เดิม", "Order ID เดิม",
+                          "Service Type ที่มาแทน", "Passenger Fare ที่มาแทน", "Order ID ใหม่", "เหตุผลที่ว่าง"],
+           rows, (10, 14, 22, 9, 9, 16, 11, 14, 24, 9, 10, 22, 16, 14, 12, 16, 36))
+    _sheet(wb, "ซ้ำ-ไม่ใช้", ["id", "ไรเดอร์", "Order ID", "รหัสการจอง", "ค่ารอบ", "ซ้ำกับ id", "ไรเดอร์ที่ซ้ำ", "Order ID ที่ซ้ำ"],
+           [[r["id"], r.get("driver_name"), _order(r.get("customer_image")), r.get("booking_code"), r.get("base_fare"),
+             o["id"], o.get("driver_name"), _order(o.get("customer_image"))] for r, o in repeats],
+           (9, 22, 16, 22, 8, 9, 22, 16))
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def report_no_fare(slots, skipped, repeats, src, log=print):
+    """Totals for the log, which is public: counts only, never a rider, a code or a picture name."""
+    by = defaultdict(list)
+    for s in slots:
+        by[(s.week, s.group)].append(s)
+    for (d, g), ss in sorted(by.items()):
+        log(f"  {week_label(d)} · {SERVICE.get(g, g)}: ไม่มี Passenger Fare {len(ss)} · มีงานมาแทน "
+            f"{sum(1 for s in ss if s.into)} · ว่าง {sum(1 for s in ss if not s.into)} · ทำแล้ว {sum(s.done for s in ss)}")
+    for d in sorted({s.week for s in slots}):
+        lost = Counter(s.out.get("driver_name") for s in slots if s.week == d)
+        log(f"  {week_label(d)}: ไรเดอร์ที่เสียงาน {len(lost)} คน · มากสุดคนละ {max(lost.values())} เที่ยว")
+    log(f"  {week_label(src)} ใช้แทนไม่ได้: " + " · ".join(f"{k} {v}" for k, v in skipped.most_common())
+        + f" · ซ้ำกับงานในสัปดาห์ที่แก้ {len(repeats)}")
+    now = Counter(_group(r) for r in week_rows(src, week_end(src)) if (r.get("driver_name") or "") != HOLDING_RIDER)
+    took = Counter(s.group for s in slots if s.into and not s.done)
+    log(f"  {week_label(src)} ตอนนี้ → หลังโยก: " + " · ".join(
+        f"{SERVICE.get(g, g)} {now[g]:,} → {now[g] - took[g]:,}" for g in sorted(now)))
+    gave = Counter(s.into.get("driver_name") for s in slots if s.into and not s.done)
+    if gave:
+        log(f"  ไรเดอร์ใน {week_label(src)} ที่ถูกโยกงาน {len(gave)} คน · มากสุดคนละ {max(gave.values())} เที่ยว")
+
+
+def reissue(drive, exports_id, weeks, log=print):
+    """Each week's Phase 3 file written again over the one delivered (same folder and name, so the
+    same Drive file), with the sheet of what left and what came in; its picture folders tidied to
+    the rows in it first, which moves the pictures of the rows that left into _ไม่อยู่ในไฟล์."""
+    import excel_writer
+    import week_files
+    for d in weeks:
+        week_files.tidy(drive, exports_id, d, week_end(d), log=log)
+        rows = week_rows(d, week_end(d))
+        slots = no_fare_slots([d])
+        data = change_sheet(excel_writer.build_fare_lines_workbook(rows, every_week=True), slots)
+        drive.upload_xlsx(week_files.folder(drive, exports_id, d), week_files.name(d), data)
+        log(f"📄 {week_label(d)}/{week_files.name(d)}: {len(rows):,} แถว · ชีต {FIX} {len(slots)} แถว")
+
+
+def audit_after(drive, exports_id, weeks, log=print):
+    """week_audit over each week with its pictures, the report in Exports/_ตรวจสัปดาห์. True when the
+    four checks this batch is held to are all 0."""
+    import week_audit
+    bar = (week_audit.NO_FARE, "งานซ้ำ-รหัสการจอง", "ชื่อรูปซ้ำในกลุ่มเดียวกัน", "รูปหายจาก Drive")
+    clean = True
+    for d in weeks:
+        rows = week_rows(d, week_end(d))
+        found = week_audit.audit(rows, week_audit.pictures_on_drive(drive, exports_id, d))
+        log(f"\nตรวจ {week_label(d)}")
+        log("\n".join(week_audit.summary(rows, found)))
+        drive.upload_xlsx(drive.ensure_folder(exports_id, week_audit.DRIVE_DIR), f"ตรวจ {week_label(d)}.xlsx",
+                          week_audit.build_xlsx(rows, found, d))
+        counts = {k: len(found[k]) if k in found else None for k in bar}
+        ok = all(v == 0 for v in counts.values())
+        log(("✓ " if ok else "✗ ") + week_label(d) + ": " + " · ".join(
+            f"{k} {'ตรวจไม่ได้' if v is None else v}" for k, v in counts.items()))
+        clean = clean and ok
+    return clean
+
+
+def replace_no_fare(drive, exports_id, weeks, src, report="", apply=False, log=print):
+    """--replace-nofare: the plan in the log and as a workbook in Exports/<report>/; with `apply`,
+    the rows and pictures, both weeks' files again, the source week's file, and the audit.
+    Returns the exit code: 1 when the audit after --apply is not clean."""
+    if not src or src in weeks:
+        log("✗ ต้องระบุ --take-from เป็นสัปดาห์ที่ไม่อยู่ใน --weeks")
+        return 2
+    pics = delivered(drive, exports_id, src)
+    slots, skipped, repeats = plan_no_fare(weeks, src, pics)
+    log(f"\nแผน{FIX}: {', '.join(map(week_label, weeks))} · งานที่ไม่มี Passenger Fare {len(slots)} เที่ยว · "
+        f"เติมจาก {week_label(src)}")
+    report_no_fare(slots, skipped, repeats, src, log)
+    report = report or f"{FIX} " + "-".join(f"WK{date.fromisoformat(d).isocalendar()[1]:02d}" for d in weeks)
+    name = f"แผน{FIX} ไม่มี Passenger Fare {'-'.join(week_label(d)[-3:] for d in weeks)}.xlsx"
+    drive.upload_xlsx(drive.ensure_folder(exports_id, report), name, no_fare_workbook(slots, skipped, repeats, src))
+    log(f"📋 แผนรายเที่ยว → Exports/{report}/{name}")
+    if not apply:
+        log("\n(รายงานอย่างเดียว — ใส่ --apply เพื่อทำจริง)")
+        return 0
+    gone, put = apply_no_fare(drive, exports_id, slots, src, pics, log)
+    log(f"\n✓ เอาออก {gone} เที่ยว · ใส่แทน {put} เที่ยว")
+    reissue(drive, exports_id, weeks, log)
+    if src not in db.closed_weeks():
+        import week_files
+        week_files.write(drive, exports_id, weeks=[(src, week_end(src))], log=log)
+    return 0 if audit_after(drive, exports_id, weeks, log) else 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="เติมงานสัปดาห์ที่ส่งแล้ว จากโฟลเดอร์ที่ Ops ให้ — เฉพาะกลุ่มที่ยังขาด")
     ap.add_argument("--source", default="", help="id โฟลเดอร์รูป (คั่นด้วยจุลภาค)")
@@ -643,6 +1021,8 @@ def main(argv=None):
                     help="'เลขเดิม=ชื่อจริง;…' เปลี่ยนชื่อไรเดอร์ที่เป็นตัวเลข พร้อมชื่อรูปที่ส่งลูกค้า")
     ap.add_argument("--repeats", action="store_true",
                     help="อ่านอย่างเดียว: นับแถวของสัปดาห์ --take-from ที่เป็นสลิปเดียวกับงานใน --weeks")
+    ap.add_argument("--replace-nofare", action="store_true",
+                    help="เอางานที่ไม่มี Passenger Fare ออกจาก --weeks แล้วใส่งานของ --take-from แทน ให้ไรเดอร์คนเดิม")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     db.init_db()
@@ -651,6 +1031,10 @@ def main(argv=None):
     for d in weeks:
         print(f"{week_label(d)} ({d}..{week_end(d)}){' · ปิดสัปดาห์แล้ว' if d in shut else ''} · "
               + " · ".join(f"{g} ว่าง {max(0, v)}" for g, v in sorted(room_left(d, week_end(d)).items())))
+    if a.replace_nofare:
+        import roster
+        return replace_no_fare(roster._drive(), config.DRIVE_EXPORTS_FOLDER_ID, weeks, a.take_from.strip(),
+                               a.report, a.apply)
     drive = None
     if a.repeats:
         src = a.take_from.strip()

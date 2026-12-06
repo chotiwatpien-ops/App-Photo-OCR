@@ -6,6 +6,9 @@ are steps that the hourly round or the close-week button now runs itself (rehome
 move-staged, redate-to-week, free-seats). The Actions page lists the 20 that the weekly loop and
 its repairs use.
 
+refill-weeks.yml went back on 2026-12-06 for the W47/W48 Passenger Fare batch (modes nofare-plan,
+nofare-apply).
+
 Nothing was deleted. The Python each one calls is still in `backend/`. To use one again, move its
 file back:
 

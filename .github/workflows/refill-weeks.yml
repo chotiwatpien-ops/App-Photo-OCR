@@ -4,6 +4,11 @@ name: Refill weeks — เติมงานสัปดาห์ที่ส่
 # already working the week (past 21 each), dates inside the week. `read` pairs and reads the
 # pictures into the first week's waiting job, where they count nowhere; `plan` says what would be
 # filed where and why the rest would not; `apply` files it. See backend/refill_weeks.py.
+#
+# nofare-plan / nofare-apply (Fiat 2026-12-06): every trip of `weeks` without Passenger Fare leaves
+# the customer's file, and a trip of `take_from` takes its place under the same rider, Service Type
+# and day. The plan goes to Exports/<report>/; apply also writes both weeks' Phase 3 files again
+# over the delivered ones, with a sheet of what left and what came in, and audits them.
 
 on:
   workflow_dispatch:
@@ -15,24 +20,24 @@ on:
       weeks:
         description: "วันจันทร์ของสัปดาห์ที่จะเติม เรียงตามลำดับที่เติมก่อน"
         type: string
-        default: "2026-08-17,2026-08-24"
+        default: "2026-11-16,2026-11-23"
       mode:
-        description: "read = จับคู่และอ่านรูป · plan = ดูแผน · apply = ลงงานจริง · renumber = ซ่อมชื่อรูปที่ชนกัน · repeats = นับงานของสัปดาห์ take_from ที่ซ้ำกับ weeks (อ่านอย่างเดียว)"
+        description: "nofare-plan = ดูแผนเอางานที่ไม่มี Passenger Fare ออกแล้วใส่งาน take_from แทน · nofare-apply = ทำจริง + ออกไฟล์ใหม่ + ตรวจ · read = จับคู่และอ่านรูป · plan = ดูแผน · apply = ลงงานจริง · renumber = ซ่อมชื่อรูปที่ชนกัน · repeats = นับงานของสัปดาห์ take_from ที่ซ้ำกับ weeks (อ่านอย่างเดียว)"
         type: choice
-        options: [plan, read, apply, renumber, repeats, rename]
-        default: plan
+        options: [nofare-plan, nofare-apply, plan, read, apply, renumber, repeats, rename]
+        default: nofare-plan
       report:
-        description: "โฟลเดอร์ใน Exports ที่วางไฟล์แผนรายเที่ยว (ว่าง = ไม่เขียน)"
+        description: "โฟลเดอร์ใน Exports ที่วางไฟล์แผนรายเที่ยว (ว่าง = ไม่เขียน; mode nofare-* ว่าง = งานแก้ WKxx-WKyy)"
         type: string
-        default: "งานแก้ W34-W35"
+        default: "งานแก้ WK47-WK48"
       rename:
         description: "mode=rename: 'เลขเดิม=ชื่อจริง;…' เช่น 1=อรุณ;2=สุนิล"
         type: string
         default: ""
       take_from:
-        description: "วันจันทร์ของสัปดาห์ที่จะโยกงานมาเติมแทนรูปจาก Ops เช่น 2026-09-21 (ว่าง = ไม่โยก)"
+        description: "วันจันทร์ของสัปดาห์ที่จะโยกงานมาเติม เช่น 2026-11-30 (ว่าง = ไม่โยก; mode nofare-* ต้องมี)"
         type: string
-        default: ""
+        default: "2026-11-30"
 
 concurrency:
   group: drive-write
@@ -78,4 +83,6 @@ jobs:
           if [ "$MODE" = "renumber" ]; then set -- "$@" --renumber; fi
           if [ "$MODE" = "repeats" ]; then set -- "$@" --repeats; fi
           if [ "$MODE" = "rename" ]; then set -- "$@" --rename-rider "$RENAME"; fi
+          if [ "$MODE" = "nofare-plan" ] || [ "$MODE" = "nofare-apply" ]; then set -- "$@" --replace-nofare; fi
+          if [ "$MODE" = "nofare-apply" ]; then set -- "$@" --apply; fi
           python -u refill_weeks.py "$@"
