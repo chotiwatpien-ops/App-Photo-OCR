@@ -865,7 +865,7 @@ def _sheet(wb, title, head, rows, widths):
 
 
 CHANGE_COLS = ["สัปดาห์", "Service Type", "Driver Name", "Driver ID", "วันที่", "Order ID ที่เอาออก", "เหตุผล",
-               "Order ID ที่ใส่แทน", "Service Type ที่ใส่แทน", "Passenger Fare (THB) ที่ใส่แทน", "Order ID เดิม"]
+               "Order ID ที่ใส่แทน", "Service Type ที่ใส่แทน", "Passenger Fare (THB) ที่ใส่แทน"]
 
 
 def change_sheet(data, slots):
@@ -876,11 +876,11 @@ def change_sheet(data, slots):
     rows = []
     for s in sorted(slots, key=lambda s: (s.group, s.out.get("driver_name") or "", s.out.get("trip_date") or "", s.out["id"])):
         o, n = s.out, s.into or {}
-        was, _rider, pic = _came_from(n)
+        # the customer is not told which week the trip came from (Fiat 2026-12-06); the plan workbook keeps it
         rows.append([week_label(s.week), SERVICE.get(s.group, s.group), o.get("driver_name"), ids.get(o.get("driver_name")),
                      o.get("trip_date"), _order(o.get("customer_image")), OUT_WHY, _order(n.get("customer_image")),
-                     n.get("service_type"), n.get("passenger_paid"), f"{was} {_order(pic)}" if was else None])
-    _sheet(wb, FIX, CHANGE_COLS, rows, (10, 14, 22, 9, 11, 16, 20, 16, 14, 12, 26))
+                     n.get("service_type"), n.get("passenger_paid")])
+    _sheet(wb, FIX, CHANGE_COLS, rows, (10, 14, 22, 9, 11, 16, 20, 16, 14, 12))
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

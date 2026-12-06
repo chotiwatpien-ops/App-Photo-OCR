@@ -162,9 +162,9 @@ fix = sheet(phase3, "งานแก้")
 check("❗ ไฟล์ W47 เขียนทับที่เดิม: ครบทุกแถวที่เหลือ มี Order ID ใหม่ ไม่มีแถวที่เอาออก",
       len(loc) == 5 and {"005616112603", "005617112602"} <= {r["Order ID"] for r in loc}
       and "005616112602" not in {r["Order ID"] for r in loc})
-check("❗ ชีต งานแก้: สิ่งที่ออกและสิ่งที่เข้าแทน พร้อม Order ID เดิมใน W49",
+check("❗ ชีต งานแก้: สิ่งที่ออกและสิ่งที่เข้าแทน ไม่บอกลูกค้าว่างานมาจากสัปดาห์ไหน",
       len(fix) == 3 and {(r["Order ID ที่เอาออก"], r["Order ID ที่ใส่แทน"]) for r in fix} >= {("005616112602", "005616112603")}
-      and any(r["Order ID เดิม"] == "2026-W49 007702122601" for r in fix))
+      and all("Order ID เดิม" not in r and not any("2026-W49" in str(v) for v in r.values()) for r in fix))
 fix48 = sheet(exp / "2026-W48" / "Rider Trips 2026-W48 Phase 3.xlsx", "งานแก้")
 check("ไฟล์ W48: ช่อง Saver ที่ไม่มีงานแทน ลงชีตว่าออกไปและยังว่าง",
       len(fix48) == 1 and fix48[0]["Order ID ที่เอาออก"] == "WK48-ซี2.jpg" and fix48[0]["Order ID ที่ใส่แทน"] is None)
