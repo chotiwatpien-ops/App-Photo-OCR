@@ -72,7 +72,7 @@ class Allocator:
     working', or 'this week is 70% Win' — can be answered from inside a single group."""
 
     def __init__(self, drive, week_id, pool, per_rider=None, seed=None, log=print, styles=None,
-                 quota=None):
+                 quota=None, first=None):
         self.drive, self.week_id, self.log = drive, week_id, log
         self.per_rider = per_rider or config.EXPECTED_TRIPS_PER_WEEK
         # {group or wheel: trips a rider may hold this week when the trip being placed is of
@@ -83,6 +83,9 @@ class Allocator:
         self.rng = random.Random(seed)
         # {(wheel, kind): [names]} straight from Ops' list, already labelled
         self.pool = {k: [f"{n} {k[1]}".strip() for n in v] for k, v in pool.items()}
+        # names Ops marked 'ใช้ก่อน' (db.name_pool_first): drawn before any other new name, even
+        # ahead of the Win/Taxi mix, which the rest of the week then evens out
+        self.first = set(first or ())
         self.groups = {}             # category -> {"id":…, "riders":[{name,id,n}]}
         self.used = set()            # every name spoken for this week, any group
         self.total = {}              # name -> trips this week, across every group they work in
@@ -272,8 +275,10 @@ class Allocator:
         fid = self._seat(category, wheel, style, strict=True)
         if fid:
             return fid, None
-        for kind in self._draw_order(wheel):
-            free = [n for n in self.pool.get((wheel, kind), []) if n not in self.used]
+        order = self._draw_order(wheel)
+        for kind, only_first in [(k, True) for k in order] + [(k, False) for k in order]:
+            free = [n for n in self.pool.get((wheel, kind), [])
+                    if n not in self.used and (n in self.first or not only_first)]
             if free:
                 name = self.rng.choice(free)
                 self.used.add(name)

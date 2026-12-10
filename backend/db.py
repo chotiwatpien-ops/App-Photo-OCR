@@ -284,6 +284,7 @@ name_pool = Table(
     Column("kind", String(8), nullable=False),         # Win | Home | Taxi
     Column("added_at", String(19), nullable=False),
     Column("driver_id", String(8)),                     # the customer's 4-digit id, '0001'
+    Column("first_pick", Integer),                      # 1 = Ops' 'ใช้ก่อน': drawn before the rest
 )
 
 # What kind of picture a rider sends. A round only sees the pictures it is moving, but a rider
@@ -480,6 +481,7 @@ def init_db():
             c.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS drive_folder_id VARCHAR(64)"))
             c.execute(text("ALTER TABLE trips ADD COLUMN IF NOT EXISTS source_album TEXT"))
             c.execute(text("ALTER TABLE name_pool ADD COLUMN IF NOT EXISTS driver_id VARCHAR(8)"))
+            c.execute(text("ALTER TABLE name_pool ADD COLUMN IF NOT EXISTS first_pick INTEGER"))
             c.execute(text("ALTER TABLE trips ADD COLUMN IF NOT EXISTS prompt_version VARCHAR(10)"))
             for col in ("discount", "insurance_fee", "passenger_tolls"):
                 c.execute(text(f"ALTER TABLE trips ADD COLUMN IF NOT EXISTS {col} DOUBLE PRECISION"))
@@ -2183,13 +2185,14 @@ def rider_styles_save(week_id, mapping) -> int:
 
 
 def name_pool_load(rows) -> int:
-    """Replace the pool with `rows` of (name, wheel, kind) or (name, wheel, kind, driver_id).
+    """Replace the pool with `rows` of (name, wheel, kind[, driver_id[, first_pick]]).
     Returns how many went in."""
     with engine.begin() as c:
         c.execute(name_pool.delete())
         now = _now()
         c.execute(name_pool.insert(), [{"name": r[0].strip(), "wheel": r[1], "kind": r[2], "added_at": now,
-                                        "driver_id": r[3] if len(r) > 3 else None}
+                                        "driver_id": r[3] if len(r) > 3 else None,
+                                        "first_pick": 1 if len(r) > 4 and r[4] else None}
                                        for r in rows if r[0] and r[0].strip()])
         return c.execute(select(func.count()).select_from(name_pool)).scalar() or 0
 
@@ -2210,6 +2213,14 @@ def name_pool_for(wheel):
                          .where(name_pool.c.wheel == wheel)
                          .order_by(name_pool.c.name, name_pool.c.kind)).all()
     return [(r[0], r[1]) for r in rows]
+
+
+def name_pool_first() -> set:
+    """{'ตฤณ Taxi'}: the names Ops marked 'ใช้ก่อน', as the folders name them."""
+    with engine.begin() as c:
+        rows = c.execute(select(name_pool.c.name, name_pool.c.kind)
+                         .where(name_pool.c.first_pick == 1)).all()
+    return {f"{n} {k}" for n, k in rows}
 
 
 def state_get(key, default=None):

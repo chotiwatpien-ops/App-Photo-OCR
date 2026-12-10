@@ -644,7 +644,8 @@ def apply_moves(drive, albums, data, report, log=log, allocators=None, issues=No
             log("  รายชื่อที่มี: " + " · ".join(f"{k[0]} {k[1]} {len(v)}"
                                                 for k, v in sorted(pool_names.items())))
             alloc = allocators[week_id] = distribute.Allocator(
-                drive, week_id, pool_names, log=log, styles=db.rider_styles(week_id))
+                drive, week_id, pool_names, log=log, styles=db.rider_styles(week_id),
+                first=db.name_pool_first())
         carry = []
         hold_dir = None
         # What the customer still has room for in this week. A group already at its target does

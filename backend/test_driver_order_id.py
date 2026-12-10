@@ -51,6 +51,27 @@ check("ชื่อที่ไม่มีรหัสไม่อยู่ใ�
 check("เตือนชื่อที่ไม่มีรหัส", any("มานี Win: ไม่มีรหัส" in m for m in logged), logged)
 check("เตือนรหัสซ้ำสองคน", any("0002 ซ้ำกัน" in m for m in logged), logged)
 check("รายชื่อที่ยังไม่มีคอลัมน์รหัส ไม่เตือนอะไร", roster.check_driver_ids([("ก", "2W", "Win", None)]) == [])
+check("ไฟล์ที่ไม่มีคอลัมน์ใช้ก่อน ไม่มีใครถูกเลือกก่อน", db.name_pool_first() == set())
+
+# --- 'ใช้ก่อน': names the customer wants on the road first (2026-12-10) ------------------------
+wb2 = openpyxl.Workbook()
+w2 = wb2.active
+w2.title = "4 W Taxi"
+w2.append(["Driver Name", "Driver ID", "ใช้ก่อน"])
+w2.append(["โชคชัย", "0278", "✓"])
+w2.append(["ชนก", "0146", None])
+h2 = wb2.create_sheet("4 W Not Taxi")
+h2.append(["Driver Name", "Driver ID", "ใช้ก่อน"])
+h2.append(["ฐิติพล", "0279", "x"])
+path2 = os.path.join(WORK, "names-first.xlsx")
+wb2.save(path2)
+roster.import_pool(path2)
+check("อ่านคอลัมน์ใช้ก่อน ทั้งสองชีต", db.name_pool_first() == {"โชคชัย Taxi", "ฐิติพล Home"},
+      db.name_pool_first())
+check("ชื่อที่ไม่ได้ติ๊กยังอยู่ในรายชื่อ", ("ชนก", "Taxi") in db.name_pool_for("4W"))
+check("รหัสยังอ่านได้คู่กับคอลัมน์ใช้ก่อน", db.driver_ids().get("ฐิติพล Home") == "0279")
+roster.import_pool(path)
+check("นำเข้าไฟล์ที่ไม่ติ๊กแล้ว ใช้ก่อนหายไปเอง", db.name_pool_first() == set())
 check("รหัสที่ไม่ใช่ตัวเลข 4 หลักถูกเตือน",
       any("ไม่ใช่ตัวเลข 4 หลัก" in m for m in roster.check_driver_ids([("ก", "2W", "Win", "12345")])))
 

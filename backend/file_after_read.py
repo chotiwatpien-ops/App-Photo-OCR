@@ -90,7 +90,7 @@ def file_rows(drive, week_id, d_from, d_to, rows=None, target=None, log=print):
     pool_names = {k: [n for n, kd in db.name_pool_for(k[0]) if kd == k[1]]
                   for k in (("2W", "Win"), ("2W", "Home"), ("4W", "Taxi"), ("4W", "Home"))}
     alloc = distribute.Allocator(drive, week_id, pool_names, log=log,
-                                 styles=db.rider_styles(week_id))
+                                 styles=db.rider_styles(week_id), first=db.name_pool_first())
     pics = db.drive_ids_for_trips([r["id"] for r in rows])
     jobs_seen, by_group = set(), Counter()
     job_of, rows_of, notes, moves = {}, defaultdict(list), {}, []

@@ -60,6 +60,10 @@ def _list_all(drive, parent_id):
 
 
 DRIVER_ID_HEADERS = {"driver id", "driver_id", "driverid", "รหัส", "รหัสคนขับ", "รหัสไรเดอร์"}
+# Any mark in this column puts the name ahead of the rest when a week needs a new rider. Ops asked
+# for it on 2026-12-10, for 20 car drivers the customer wanted on the road first; clear the
+# column and import again when the week is over.
+FIRST_PICK_HEADERS = {"ใช้ก่อน", "first"}
 
 
 def driver_id_text(v):
@@ -79,7 +83,7 @@ def check_driver_ids(rows):
     rows = [r for r in rows if len(r) > 3]
     if not any(r[3] for r in rows):
         return issues                                    # a list without ids: nothing to check
-    for name, _wheel, kind, did in rows:
+    for name, _wheel, kind, did, *_ in rows:
         who = f"{name} {kind}"
         if not did:
             issues.append(f"{who}: ไม่มีรหัส")
@@ -106,16 +110,21 @@ def import_pool(path) -> int:
         it = wb[sheet].iter_rows(values_only=True)
         head = [str(h or "").strip().lower() for h in (next(it, None) or ())]
         id_col = next((i for i, h in enumerate(head) if h in DRIVER_ID_HEADERS), None)
+        first_col = next((i for i, h in enumerate(head) if h in FIRST_PICK_HEADERS), None)
         for row in it:
             v = row[0] if row else None
             if v and str(v).strip():
                 did = row[id_col] if id_col is not None and id_col < len(row) else None
-                rows.append((str(v).strip(), wheel, kind, driver_id_text(did)))
+                mark = row[first_col] if first_col is not None and first_col < len(row) else None
+                rows.append((str(v).strip(), wheel, kind, driver_id_text(did),
+                             bool(mark is not None and str(mark).strip())))
     for problem in check_driver_ids(rows):
         log(f"⚠ {problem}")
     n = db.name_pool_load(rows)
     for wheel in ("2W", "4W"):
-        log(f"  {wheel}: {sum(1 for r in rows if r[1] == wheel)} ชื่อ")
+        first = sum(1 for r in rows if r[1] == wheel and r[4])
+        log(f"  {wheel}: {sum(1 for r in rows if r[1] == wheel)} ชื่อ"
+            + (f" · ใช้ก่อน {first}" if first else ""))
     return n
 
 

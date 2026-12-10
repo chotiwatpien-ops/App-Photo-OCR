@@ -410,5 +410,20 @@ check("ชื่อนอกรายชื่อ ยืมได้เฉพา
 check("Home ใช้ทั้งสองล้อ ตัดสินไม่ได้ก็ไม่ยืมข้าม",
       not a15._drives("ตึก Home", "2W") and not a15._drives("ตึก Home", "4W"))
 
+# --- names Ops marked 'ใช้ก่อน' are drawn before any other new name (2026-12-10) ----------------
+CARS = {("4W", "Taxi"): [f"แท็กซี่{i}" for i in range(1, 11)] + ["ใหม่ท1", "ใหม่ท2"],
+        ("4W", "Home"): [f"บ้าน{i}" for i in range(1, 6)] + ["ใหม่บ1"]}
+FIRST = {"ใหม่ท1 Taxi", "ใหม่ท2 Taxi", "ใหม่บ1 Home"}
+for seed in range(5):
+    af = distribute.Allocator(FakeDrive(), "week", CARS, per_rider=1, seed=seed, first=FIRST)
+    drawn = [af.rider_at(af.folder_for("4 W Standard", "4W")[0]) for _ in range(5)]
+    check(f"ใช้ก่อน 3 ชื่อถูกเปิดก่อนใครทั้งนั้น ทั้ง Taxi และ Home (seed {seed}: {drawn[:3]})",
+          set(drawn[:3]) == FIRST)
+    check(f"หมดชื่อใช้ก่อนแล้วกลับไปสุ่มชื่ออื่นตามปกติ (seed {seed})",
+          not set(drawn[3:]) & FIRST and len(set(drawn)) == 5)
+ao = distribute.Allocator(FakeDrive(), "week", CARS, per_rider=1, seed=0)
+check("ไม่ส่งรายชื่อใช้ก่อน: ทำงานเหมือนเดิม",
+      ao.rider_at(ao.folder_for("4 W Standard", "4W")[0]) is not None)
+
 print("\nสรุป:", "ผ่านทั้งหมด ✅" if ok else "มีข้อที่ไม่ผ่าน ✗")
 sys.exit(0 if ok else 1)
