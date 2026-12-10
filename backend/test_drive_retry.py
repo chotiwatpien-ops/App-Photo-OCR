@@ -103,6 +103,12 @@ check("list_images ได้รับการป้องกันด้วย"
 c6, _ = client([EOF_ERR, {"files": [{"id": "d", "name": "ก"}]}])
 check("list_folders ได้รับการป้องกันด้วย", [f["id"] for f in c6.list_folders("f")] == ["d"])
 
+# a name with an apostrophe or a backslash must stay inside its query literal
+c7, svc7 = client([{"files": [{"id": "x"}]}])
+check("ชื่อมี ' ยังหาโฟลเดอร์เจอ", c7.ensure_folder("p", "4W A'B 9Dec") == "x")
+check("' ในชื่อถูก escape ในคำค้น", "name='4W A\\'B 9Dec' and" in svc7._f.kw["q"])
+check("\\ ในชื่อถูก escape ก่อน '", drive_client._quoted("a\\'b") == "'a\\\\\\'b'")
+
 time.sleep = _real_sleep
 print("\nสรุป:", "ผ่านทั้งหมด ✅" if ok else "มีข้อที่ไม่ผ่าน ✗")
 sys.exit(0 if ok else 1)

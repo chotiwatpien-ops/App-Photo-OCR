@@ -19,6 +19,13 @@ EXT_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+def _quoted(name: str) -> str:
+    """A name as a Drive query string literal. Album names are typed by admins and can hold an
+    apostrophe: unescaped, it ends the literal and Drive answers 400, which stopped the pool step
+    on every round for a day and left four car albums unread."""
+    return "'" + name.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
 class DriveClient:
     """Service-account client. Share the Inbox/Exports folders with the service account email."""
 
@@ -128,7 +135,7 @@ class DriveClient:
     def ensure_folder(self, parent_id, name) -> str:
         """Id of child folder `name`, created if missing."""
         def _ensure():
-            q = (f"'{parent_id}' in parents and name='{name}' and "
+            q = (f"'{parent_id}' in parents and name={_quoted(name)} and "
                  f"mimeType='application/vnd.google-apps.folder' and trashed=false")
             found = self._list(q, "id")
             if found:
@@ -143,7 +150,7 @@ class DriveClient:
 
         def _up():
             media = MediaIoBaseUpload(io.BytesIO(data), mimetype=mime, resumable=False)
-            existing = self._list(f"'{parent_id}' in parents and name='{name}' and trashed=false", "id")
+            existing = self._list(f"'{parent_id}' in parents and name={_quoted(name)} and trashed=false", "id")
             if existing:
                 fid = existing[0]["id"]
                 self.svc.files().update(fileId=fid, media_body=media, supportsAllDrives=True).execute()
