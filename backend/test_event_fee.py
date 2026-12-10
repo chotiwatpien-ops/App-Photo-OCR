@@ -68,4 +68,15 @@ stored = dict(wrong, note=f"ลงที่หลังอ่าน | {pipeline.
 check("แถวที่เก็บแล้วอ่านค่าอีเวนท์จากโน้ต", pipeline.halves_conflict(stored) is None,
       pipeline.halves_conflict(stored))
 
+older = dict(wrong, note="ลงที่หลังอ่าน | ค่าอีเวนท์พิเศษ 20 บาท ลงช่อง Bonus")
+check("โน้ตแบบเดิมก่อน 2026-12-10 ยังอ่านยอดได้", pipeline.event_fee(older) == 20, pipeline.event_fee(older))
+
+# W49 2026-12-10: 'ค่าธรรมเนียมจุดรับ-ส่งพิเศษ' 25 on a mall pickup. Without it the Excel net
+# came out 25 short and the true pair was held as two trips.
+t = read("Album_9+10_฿202.jpg", event_fee=25, net_earnings=202, base_fare=167, turbo=10,
+         passenger_total=255, grab_commission=63)
+check("ค่าจุดรับ-ส่งพิเศษลงช่อง Bonus", (t["bonus"], t["turbo"]) == (25, 10), (t["bonus"], t["turbo"]))
+check("ค่าจุดรับ-ส่งพิเศษ: รูปสองครึ่งผ่านเอง", t["check_status"] == "pass", t["check_status"])
+check("โน้ตบอกยอดค่าธรรมเนียมพิเศษ", pipeline.event_fee(t) == 25, t["note"])
+
 sys.exit(0 if ok else 1)

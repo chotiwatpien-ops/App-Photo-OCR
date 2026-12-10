@@ -495,10 +495,12 @@ STITCHED_NAME = re.compile(r"_[0-9A-Za-z]+\+[0-9A-Za-z]+_฿")
 
 
 # 'ค่าธรรมเนียมอีเวนท์พิเศษ (สุทธิ)', ฿20 on a car and ฿5 on a bike, goes in the Bonus column: the
-# customer, 2026-11-29, "ใส่ช่องเดิม ไม่ต้องทำช่องใหม่". The note keeps the amount, so the fee can
-# still be told apart from an incentive without a column of its own.
-EVENT_NOTE = "ค่าอีเวนท์พิเศษ {:g} บาท ลงช่อง Bonus"
-_EVENT_RE = re.compile(r"ค่าอีเวนท์พิเศษ (\d+(?:\.\d+)?) บาท ลงช่อง Bonus")
+# customer, 2026-11-29, "ใส่ช่องเดิม ไม่ต้องทำช่องใหม่". 'ค่าธรรมเนียมจุดรับ-ส่งพิเศษ' (an airport or
+# mall pickup, ฿20-25 on a car) is paid inside the fare the same way; Fiat put it in Bonus too
+# on 2026-12-10. The note keeps the amount, so the fee can still be told apart from an incentive
+# without a column of its own. Rows stored before 2026-12-10 carry the older 'ค่าอีเวนท์พิเศษ' note.
+EVENT_NOTE = "ค่าธรรมเนียมพิเศษ {:g} บาท ลงช่อง Bonus"
+_EVENT_RE = re.compile(r"ค่า(?:อีเวนท์|ธรรมเนียม)พิเศษ (\d+(?:\.\d+)?) บาท ลงช่อง Bonus")
 
 
 def event_fee(row) -> float:
@@ -551,7 +553,7 @@ def halves_conflict(row):
                                                      "base_fare", "net_earnings"))
     fee = event_fee(row)
     if None not in (pt, gc, base) and abs(pt - gc - base - fee) > 1:
-        with_fee = f" + ค่าอีเวนท์ {fee:g}" if fee else ""
+        with_fee = f" + ค่าธรรมเนียมพิเศษ {fee:g}" if fee else ""
         return (f"ค่ารอบ {base:g}{with_fee} แต่รูปล่างแสดงรายได้จากรอบขับ {pt - gc:g} "
                 f"(ค่าโดยสาร {pt:g} − ค่าบริการ Grab {gc:g}) {HALVES_DISAGREE}")
     extra = (_num(row.get("bonus")) or 0) + (_num(row.get("turbo")) or 0)
@@ -593,7 +595,7 @@ def _fill_hidden_turbo(data):
     pt, gc = _num(data.get("passenger_total")), _num(data.get("grab_commission"))
     if pt is not None and gc is not None and pt - gc - base > 1:
         return (f"ส่วนต่าง {gap:g} อยู่ในค่าโดยสารด้วย จึงไม่ใช่ Turbo "
-                f"(ค่าอีเวนท์พิเศษ หรือค่าโดยสารพื้นฐานอ่านผิด) ดูรูป")
+                f"(ค่าอีเวนท์พิเศษ ค่าจุดรับ-ส่งพิเศษ หรือค่าโดยสารพื้นฐานอ่านผิด) ดูรูป")
     data["turbo"] = gap
     return f"เติม Turbo {gap:g} จากส่วนต่าง net−base−bonus (รูปพับหัวข้อรายได้เพิ่มเติม)"
 
