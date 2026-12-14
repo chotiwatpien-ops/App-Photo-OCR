@@ -1271,6 +1271,58 @@ def _hold_suspects(c, job_id, rows):
     return [r["id"] for r in free]
 
 
+# Most of an album already counted in other weeks is that album uploaded again, not slips that
+# happen to repeat. Over W47-W50 the albums fall in two groups: seven at 55-100%, the rest below 50%.
+RESENT_MIN, RESENT_SHARE = 5, 0.5
+
+
+def _resent_twins(c, albums, week):
+    """{trip id: (its counted row in another week, repeats in the album, trips in the album)} for
+    every trip of these albums this week, when the album as a whole was sent again."""
+    import same_trip
+    cols = (trips.c.id, trips.c.file_name, trips.c.source_album, trips.c.booking_code, trips.c.base_fare,
+            trips.c.distance_km, trips.c.pickup_text, trips.c.dropoff_text, trips.c.trip_time, jobs.c.date_from)
+    j = trips.join(jobs, jobs.c.id == trips.c.job_id)
+    out = {}
+    for album in albums:
+        mine = [dict(r) for r in c.execute(
+            select(*cols).select_from(j)
+            .where(trips.c.source_album == album, trips.c.status.in_(("done", "duplicate")),
+                   jobs.c.date_from == week[0], jobs.c.date_to == week[1])).mappings().all()]
+        if len(mine) < RESENT_MIN:
+            continue
+        # the same screenshot reads the same fare at the same clock time, whatever became of its code
+        counted = [dict(r) for r in c.execute(
+            select(*cols).select_from(j)
+            .where(trips.c.committed == 1, jobs.c.date_from != week[0],
+                   trips.c.booking_code.in_({r["booking_code"] for r in mine if r["booking_code"]})
+                   | (trips.c.base_fare.in_({r["base_fare"] for r in mine if r["base_fare"] is not None})
+                      & trips.c.trip_time.in_({r["trip_time"] for r in mine if r["trip_time"]})))
+            .order_by(trips.c.id)).mappings().all()]
+        by_key = {trip_key(o): o for o in counted if trip_key(o)}
+        twins = {r["id"]: by_key.get(trip_key(r)) or same_trip.find_twin(r, counted)[0] for r in mine}
+        again = {i: t for i, t in twins.items() if t}
+        if len(again) >= RESENT_MIN and len(again) >= RESENT_SHARE * len(mine):
+            out.update({i: (t, len(again), len(mine)) for i, t in again.items()})
+    return out
+
+
+def _hold_resent(c, job_id, rows):
+    """Ids of `rows` still free to approve. One slip counted in an earlier week is work again
+    (customer, 2026-09-14); a whole album uploaded again is the customer billed twice. W50 approved
+    51 such trips before anyone looked (Fiat 2026-12-14). Each waits for a person beside the row it
+    repeats; a trip new to the album goes on as usual."""
+    twins = _resent_twins(c, {r["source_album"] for r in rows if r["source_album"]}, _job_week(c, job_id))
+    for r in rows:
+        if r["id"] in twins:
+            twin, n, of = twins[r["id"]]
+            msg = (f"{SUSPECT}: อัลบั้มส่งซ้ำ {n} จาก {of} งาน — งานนี้นับแล้วในสัปดาห์ {twin['date_from']} "
+                   f"({twin['file_name']}) ถ้าไม่ให้นับอีกให้กดไม่ใช้งานนี้")
+            c.execute(update(trips).where(trips.c.id == r["id"])
+                      .values(duplicate_of=twin["id"], note=f"{msg} | {r['note']}" if r["note"] else msg))
+    return [r["id"] for r in rows if r["id"] not in twins]
+
+
 def auto_approve_job(job_id, fresh_ids=()) -> dict:
     """Commit rows that passed every check (✓, not a duplicate, booking code unseen, nothing the
     customer's file needs missing); leave the rest for a person. Returns {approved, flagged}.
@@ -1294,7 +1346,8 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                                 trips.c.trip_time, trips.c.kind,
                                 trips.c.net_earnings, trips.c.base_fare, trips.c.file_name,
                                 trips.c.note, trips.c.distance_km, trips.c.pickup_text,
-                                trips.c.dropoff_text, trips.c.passenger_paid)
+                                trips.c.dropoff_text, trips.c.passenger_paid,
+                                trips.c.source_album)
                          .where(trips.c.job_id == job_id, trips.c.status == "done",
                                 trips.c.committed == 0)).mappings().all()
         paired = {r[0] for r in c.execute(select(trips.c.merged_into)
@@ -1363,6 +1416,7 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                       .values(duplicate_of=twin["id"],
                               note=f"{msg} | {r['note']}" if r["note"] else msg))
         ok_ids = _hold_suspects(c, job_id, [by_id[t] for t in kept])
+        ok_ids = _hold_resent(c, job_id, [by_id[t] for t in ok_ids])
 
         if ok_ids:
             c.execute(update(trips).where(trips.c.id.in_(ok_ids))

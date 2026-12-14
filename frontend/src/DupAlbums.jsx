@@ -211,7 +211,7 @@ function AlbumReport({ week }) {
       </div>
       <p className="text-sm text-ink-soft">
         รอดำเนินการ คืองานที่ยังอยู่ในขั้นตอน (รออ่าน · รอคนตรวจ · อ่านแล้วรอลงไฟล์) ไม่ต้องทำอะไรเพิ่ม ·
-        ติดปัญหารูป คือรูปที่เป็นงานไม่ได้เพราะตัวรูป ({halves} · อ่านไม่ได้) แจ้ง Admin ส่งใหม่ได้
+        ติดปัญหารูป คือรูปที่เป็นงานไม่ได้เพราะตัวรูป ({halves} · อ่านไม่ได้) แจ้ง Admin ส่งเฉพาะรูปที่ขาด ไม่ต้องส่งทั้งอัลบั้ม
       </p>
       {other > 0 && <p className="text-sm text-ink-soft">มีงานที่คนกดไม่ใช้หรือพักไว้ {fmt(other)} งาน จึงไม่อยู่ในช่องด้านบน</p>}
       <div className="bg-white border border-line rounded-xl overflow-x-auto">
