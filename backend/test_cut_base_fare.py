@@ -1,0 +1,47 @@
+# -*- coding: utf-8 -*-
+"""A slip whose base-fare line is cut off (W48, W49, W50: cars with a toll).
+
+The reading form had no way to say "that line is not in the picture", so the model worked a base
+out, and took the paid-back toll off it as well: 206 - 10 turbo - 50 toll = 146 for a 196 fare.
+Read again with the line allowed to be empty, all six W50 slips came back empty, and the
+arithmetic the app already does gives the right figure.
+"""
+import os
+import sys
+import tempfile
+
+sys.stdout.reconfigure(encoding="utf-8")
+os.environ["PHOTO_OCR_DATA"] = tempfile.mkdtemp(prefix="pocr-cutbase-")
+os.environ.pop("DATABASE_URL", None)
+sys.path.insert(0, "backend")
+
+import db                                                       # noqa: E402
+import extractor                                                # noqa: E402
+import pipeline                                                 # noqa: E402
+
+db.init_db()
+ok = True
+
+
+def check(name, cond, got=None):
+    global ok
+    print(("✅" if cond else "✗"), name, "" if cond or got is None else f"→ {got}")
+    ok = ok and cond
+
+
+sent = extractor.read_request().config.response_schema.properties["base_fare"]
+check("แบบฟอร์มให้ตอบว่าไม่เห็นค่าโดยสารพื้นฐานได้", sent.nullable is True)
+check("และบอกว่าห้ามคำนวณเอง", "never" in (sent.description or "").lower(), sent.description)
+
+job = db.create_job("ทดสอบ", "Trips", "2026-12-07", "2026-12-13", category="4 W Standard")
+for net, turbo, toll, pt, want in ((206, 10, 50, 254, 196), (114, 5, 15, 135, 109), (227, 11, 60, 270, 216),
+                                   (103, 5, 50, 127, 98), (433, 21, 30, 549, 412), (197, 9, 50, 251, 188)):
+    tid = db.create_trip(job, f"ก_1+2_฿{net}.jpg", None, "image/jpeg")
+    pipeline.apply_extraction(tid, job, {"kind": "full", "service_type": "Standard Car", "net_earnings": net,
+                                         "base_fare": None, "turbo": turbo, "tolls": toll, "passenger_total": pt,
+                                         "grab_commission": None, "booking_code": f"A-A5CUT{net}ZZZZAV"})
+    r = db.get_trip(tid)
+    check(f"คุณได้รับ {net} · Turbo {turbo} · ทางด่วน {toll}: ค่ารอบ {want}",
+          (r["base_fare"], r["tolls"], r["check_status"]) == (want, toll, "pass"), (r["base_fare"], r["tolls"], r["check_status"]))
+
+sys.exit(0 if ok else 1)

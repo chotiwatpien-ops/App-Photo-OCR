@@ -43,7 +43,10 @@ SCHEMA = types.Schema(
         "distance_km": types.Schema(type=types.Type.NUMBER, description="Trip distance in km as printed (e.g. 10.79)."),
         "duration_mins": types.Schema(type=types.Type.NUMBER, nullable=True, description="Duration in minutes if printed (e.g. '28 นาที'), else null."),
         "net_earnings": types.Schema(type=types.Type.NUMBER, description="ยอดรายได้สุทธิ / รายได้จากรอบขับ / คุณได้รับ — driver's net earnings in THB."),
-        "base_fare": types.Schema(type=types.Type.NUMBER, description="ค่าโดยสารพื้นฐาน in THB."),
+        "base_fare": types.Schema(
+            type=types.Type.NUMBER, nullable=True,
+            description="'ค่าโดยสารพื้นฐาน' line in THB, as printed. Null when that line is not in the image (the crop often cuts it): never work it out from other amounts.",
+        ),
         "net_earnings_left_panel": types.Schema(
             type=types.Type.NUMBER, nullable=True,
             description="The 'คุณได้รับ' amount on the LEFT screen (under the payment chips), if that screen is present. Null if only one screen.",
@@ -375,6 +378,8 @@ def _suspect_fields(data: dict) -> list[str]:
     must = ("net_earnings",) if data.get("kind") == "bottom" else ("distance_km", "net_earnings", "base_fare")
     for f in must:
         v = data.get(f)
+        if f == "base_fare" and v is None:
+            continue                 # the line is not in the picture; pipeline._repair_money works it out
         if v is None or v <= 0:
             bad.append(f)
     # a Grab code is ~15-16 chars — a shorter read means the model stopped at the on-screen
