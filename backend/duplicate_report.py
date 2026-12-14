@@ -76,11 +76,6 @@ def build(rows, twins):
     cases, undecided = [], []
     for r in rows:
         twin = twins.get(r.get("duplicate_of")) or twins.get(r.get("twin_id"))
-        if r.get("cross_week") or (twin and twin.get("date_from") and r.get("date_from")
-                                   and twin["date_from"] != r["date_from"]):
-            # ลูกค้า 2026-09-14: สลิปที่นับไปแล้วในสัปดาห์ก่อน กลับมาเป็นงานได้ในสัปดาห์หลัง
-            # ไม่ใช่ของซ้ำ ไม่มีอะไรให้ตีกลับ — รวมถึงไฟล์เดิมเป๊ะที่ต้นฉบับอยู่สัปดาห์อื่น
-            continue
         t = twin or {}
         case = {
             "id": r["id"],
@@ -107,7 +102,7 @@ def build(rows, twins):
             "twin_url": t.get("source_url"),  # and falls back to Drive in the viewer's own browser
             "committed": r.get("committed"),
             # the same trip by the guard's own rule as a counted row: cannot be put back (db.restore_refusal)
-            "restorable": not (twin and t.get("committed") == 1 and db.trip_key(r)
+            "restorable": not (twin and t.get("committed") == 1 and t.get("date_from") == r.get("date_from") and db.trip_key(r)
                                and db.trip_key(r) == db.trip_key(t)),
             "รูปที่ส่งลูกค้า": t.get("customer_image"),
             "ประเภทการซ้ำ": kind_of(r, twin),
@@ -444,16 +439,16 @@ def load(d_from, d_to):
     code_twin = {}
     for r in sorted(by_code, key=lambda r: r["id"]):     # ใบแรกที่อนุมัติคือต้นฉบับ
         code_twin.setdefault((db.trip_key(r), r["date_from"]), r)
-    other_week = {db.trip_key(r) for r in by_code}
+    other_week = {}
+    for r in sorted(by_code, key=lambda r: r["id"]):
+        other_week.setdefault(db.trip_key(r), r)
     for r in week:                                      # เติมต้นฉบับให้แถวที่ไม่มี duplicate_of
         if not r["duplicate_of"] and r["booking_code"]:
-            # ต้นฉบับต้องอยู่สัปดาห์เดียวกัน (ลูกค้า 2026-09-14) ถ้ามีแต่ของสัปดาห์อื่น แถวนี้เป็นงาน
-            tw = code_twin.get((db.trip_key(r), r["date_from"]))
+            # ต้นฉบับในสัปดาห์เดียวกันมาก่อน ถ้าไม่มีใช้ของสัปดาห์อื่น (เฟียส 2026-12-14: งานหนึ่งนับครั้งเดียว)
+            tw = code_twin.get((db.trip_key(r), r["date_from"])) or other_week.get(db.trip_key(r))
             if tw and tw["id"] != r["id"]:
                 r["twin_id"] = tw["id"]
                 twin_by_id[tw["id"]] = tw
-            elif db.trip_key(r) in other_week:
-                r["cross_week"] = True
     return week, twin_by_id
 
 

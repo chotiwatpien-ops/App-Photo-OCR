@@ -87,25 +87,24 @@ with db.engine.begin() as x:
                service_type="Saver Bike", distance_km=3.0, customer_image="WK34-ณัฐพล2.jpg")
     there = ins(job_id=n, base_fare=44.0, net_earnings=44.0, booking_code="A-ALBUMSAME0001", source_album=X,
                 service_type="Saver Bike", distance_km=3.0, trip_date="2026-08-24")
-    ins(job_id=n, base_fare=55.0, net_earnings=55.0, booking_code="A-OTHERALBUM001", source_album="2W Win อื่น",
+    there2 = ins(job_id=n, base_fare=55.0, net_earnings=55.0, booking_code="A-OTHERALBUM001", source_album="2W Win อื่น",
         service_type="Saver Bike", distance_km=3.0, trip_date="2026-08-24")
-    ins(job_id=s, base_fare=55.0, net_earnings=55.0, booking_code="A-OTHERALBUM001", source_album=X,
+    here2 = ins(job_id=s, base_fare=55.0, net_earnings=55.0, booking_code="A-OTHERALBUM001", source_album=X,
         service_type="Saver Bike", distance_km=3.0, customer_image="WK34-ณัฐพล3.jpg")
     ins(job_id=n, base_fare=66.0, net_earnings=66.0, booking_code="A-PARKEDCOPY001", source_album=X,
         service_type="Saver Bike", distance_km=3.0, trip_date="2026-08-24", status="duplicate", committed=0)
     ins(job_id=s, base_fare=66.0, net_earnings=66.0, booking_code="A-PARKEDCOPY001", source_album=X,
         service_type="Saver Bike", distance_km=3.0, customer_image="WK34-ณัฐพล4.jpg")
-split = wa.audit(wa.week_rows(*W))["งานซ้ำ-อัลบั้มเดียวกันข้ามสัปดาห์"]
-check("❗ อัลบั้มเดียวกัน เลขจองเดียวกัน คนละสัปดาห์ นับทั้งสองสัปดาห์ → เจอ",
-      [[r["id"] for r in g] for g in split] == [[here, there]])
-check("เลขจองเดียวกันแต่คนละอัลบั้ม = งานของอีกสัปดาห์ตามกติกาลูกค้า ไม่นับเป็นซ้ำ · แถวที่พักไว้แล้วไม่นับ",
-      len(split) == 1)
+split = wa.audit(wa.week_rows(*W))["งานซ้ำ-ข้ามสัปดาห์"]
+check("❗ เลขจองเดียวกันนับทั้งสองสัปดาห์ → เจอ ไม่ว่าอัลบั้มไหน · แถวที่พักไว้แล้วไม่นับ",
+      sorted([r["id"] for r in g] for g in split) == sorted([[here, there], [here2, there2]]))
 check("❗ อีกสัปดาห์ก็เห็นคู่เดียวกัน",
-      [[r["id"] for r in g] for g in wa.audit(wa.week_rows(*N))["งานซ้ำ-อัลบั้มเดียวกันข้ามสัปดาห์"]] == [[there, here]])
+      sorted([r["id"] for r in g] for g in wa.audit(wa.week_rows(*N))["งานซ้ำ-ข้ามสัปดาห์"])
+      == sorted([[there, here], [there2, here2]]))
 import close_week                                               # noqa: E402
-# Album names were reused across weeks (69 of 187 by 2026-11-17) and Porpla=309 held 7 such pairs
-# in W37/W38: a re-sent album is work by the customer's rule, so a person decides; no block.
-check("หมวดนี้ให้คนตัดสิน ไม่ขวางการปิดสัปดาห์", "งานซ้ำ-อัลบั้มเดียวกันข้ามสัปดาห์" not in close_week.BLOCKING)
+# The round parks such a repeat (db.discard_counted_elsewhere). What is left was approved by a
+# person, or is in a week already delivered, so it is shown and never holds the close.
+check("หมวดนี้ให้คนตัดสิน ไม่ขวางการปิดสัปดาห์", "งานซ้ำ-ข้ามสัปดาห์" not in close_week.BLOCKING)
 
 # --- a delivered row whose two halves disagree on money (W47, 2026-11-23) --------------------
 # Nine rows went out with one trip's top on the neighbour's bottom; the net-vs-base sheet above

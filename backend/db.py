@@ -975,10 +975,10 @@ def _approved_twin(c, row, week):
 
     The rule has moved twice. Until 2026-09-05 only the same rider inside one week counted; Ops
     then asked for every repeat to come out, any rider, any week. On 2026-09-14 the customer
-    ruled that a slip counted in an earlier week is work again in a later one: only a repeat
-    inside the week it is delivered in is a duplicate. W37 alone held 306 rows (฿16,159) parked
-    against a twin in W33-W36. Whichever rider handed the slip in, inside one week the approved
-    copy stays — 'first in wins' by construction.
+    ruled that a slip counted in an earlier week is work again in a later one, and since 2026-12-14
+    a trip counted in any week is counted once (discard_counted_elsewhere). This answers for one
+    week only. Whichever rider handed the slip in, inside one week the approved copy stays —
+    'first in wins' by construction.
 
     week = (date_from, date_to) of the row's own job."""
     code = row["booking_code"]
@@ -1095,8 +1095,8 @@ def void_trips(ids, why: str) -> int:
         r = c.execute(update(trips).where(trips.c.id.in_(list(ids)))
                       .values(status="voided", committed=0,
                               note=func.coalesce(trips.c.note + " | ", "") + why))
+        _release_parked_copies(c, list(ids))       # reads duplicate_of, which the next line clears
         _release_dup_flags(c, list(ids))
-        _release_parked_copies(c, list(ids))
         return r.rowcount
 
 
@@ -1127,6 +1127,22 @@ def _release_parked_copies(c, voided_ids) -> int:
                        .values(status="done", committed=0, duplicate_of=None,
                                note=func.coalesce(trips.c.note + " | ", "")
                                + "กลับเข้าคิว: แถวที่เคยซ้ำด้วยถูก void")).rowcount or 0
+    # a copy parked in another week points at the voided row itself (discard_counted_elsewhere)
+    mine = {tid: wf for tid, wf in c.execute(
+        select(trips.c.id, jobs.c.date_from).select_from(j).where(trips.c.id.in_(voided_ids))).all()}
+    for tid, code, orig, wf in c.execute(
+            select(trips.c.id, trips.c.booking_code, trips.c.duplicate_of, jobs.c.date_from).select_from(j)
+            .where(trips.c.status == "duplicate", trips.c.duplicate_of.in_(voided_ids))).all():
+        if wf == mine.get(orig):
+            continue
+        live = c.execute(select(func.count()).select_from(j)
+                         .where(trips.c.booking_code == code, trips.c.status == "done",
+                                (trips.c.committed == 1) | (jobs.c.date_from == wf))).scalar()
+        if not live:
+            n += c.execute(update(trips).where(trips.c.id == tid)
+                           .values(status="done", committed=0, duplicate_of=None,
+                                   note=func.coalesce(trips.c.note + " | ", "")
+                                   + "กลับเข้าคิว: แถวที่เคยซ้ำด้วยถูก void")).rowcount or 0
     return n
 
 
@@ -1234,8 +1250,8 @@ def set_not_used(trip_id, reason="ไม่ใช่งาน"):
         # itself whenever the twin's code was read a letter differently: W48 lost four rows
         # back to the queue that way, and 'approve all that pass' counted them twice.
         if status == "voided":
-            _release_dup_flags(c, [trip_id])
             _release_parked_copies(c, [trip_id])
+            _release_dup_flags(c, [trip_id])
         return status
 
 
@@ -1271,56 +1287,72 @@ def _hold_suspects(c, job_id, rows):
     return [r["id"] for r in free]
 
 
-# Most of an album already counted in other weeks is that album uploaded again, not slips that
-# happen to repeat. Over W47-W50 the albums fall in two groups: seven at 55-100%, the rest below 50%.
-RESENT_MIN, RESENT_SHARE = 5, 0.5
-
-
-def _resent_twins(c, albums, week):
-    """{trip id: (its counted row in another week, repeats in the album, trips in the album)} for
-    every trip of these albums this week, when the album as a whole was sent again."""
+def counted_elsewhere(c, rows, week, earlier=False):
+    """{row id: (its counted row in another week, exact)} for the rows whose trip is already counted
+    there. exact = the same trip_key; otherwise same_trip's CODE evidence (a code cut short or read a
+    letter or two differently). earlier=True looks at the weeks before this one only."""
     import same_trip
-    cols = (trips.c.id, trips.c.file_name, trips.c.source_album, trips.c.booking_code, trips.c.base_fare,
-            trips.c.distance_km, trips.c.pickup_text, trips.c.dropoff_text, trips.c.trip_time, jobs.c.date_from)
-    j = trips.join(jobs, jobs.c.id == trips.c.job_id)
+    codes = {r["booking_code"] for r in rows if r["booking_code"]}
+    if not codes:
+        return {}
+    other = jobs.c.date_from < week[0] if earlier else jobs.c.date_from != week[0]
+    counted = [dict(t) for t in c.execute(
+        select(trips.c.id, trips.c.file_name, trips.c.booking_code, trips.c.base_fare, trips.c.net_earnings,
+               trips.c.distance_km, trips.c.pickup_text, trips.c.dropoff_text, trips.c.trip_time,
+               trips.c.customer_image, jobs.c.date_from)
+        .select_from(trips.join(jobs, jobs.c.id == trips.c.job_id))
+        .where(trips.c.committed == 1, other,
+               trips.c.booking_code.in_(codes)
+               | (trips.c.base_fare.in_({r["base_fare"] for r in rows if r["base_fare"] is not None})
+                  & trips.c.distance_km.in_({r["distance_km"] for r in rows if r["distance_km"] is not None})))
+        .order_by(trips.c.id)).mappings().all()]
+    by_key, by_fare = {}, {}
+    for t in counted:
+        by_key.setdefault(trip_key(t), t)
+        by_fare.setdefault(t["base_fare"], []).append(t)
     out = {}
-    for album in albums:
-        mine = [dict(r) for r in c.execute(
-            select(*cols).select_from(j)
-            .where(trips.c.source_album == album, trips.c.status.in_(("done", "duplicate")),
-                   jobs.c.date_from == week[0], jobs.c.date_to == week[1])).mappings().all()]
-        if len(mine) < RESENT_MIN:
+    for r in rows:
+        if not r["booking_code"]:
             continue
-        # the same screenshot reads the same fare at the same clock time, whatever became of its code
-        counted = [dict(r) for r in c.execute(
-            select(*cols).select_from(j)
-            .where(trips.c.committed == 1, jobs.c.date_from != week[0],
-                   trips.c.booking_code.in_({r["booking_code"] for r in mine if r["booking_code"]})
-                   | (trips.c.base_fare.in_({r["base_fare"] for r in mine if r["base_fare"] is not None})
-                      & trips.c.trip_time.in_({r["trip_time"] for r in mine if r["trip_time"]})))
-            .order_by(trips.c.id)).mappings().all()]
-        by_key = {trip_key(o): o for o in counted if trip_key(o)}
-        twins = {r["id"]: by_key.get(trip_key(r)) or same_trip.find_twin(r, counted)[0] for r in mine}
-        again = {i: t for i, t in twins.items() if t}
-        if len(again) >= RESENT_MIN and len(again) >= RESENT_SHARE * len(mine):
-            out.update({i: (t, len(again), len(mine)) for i, t in again.items()})
+        twin = by_key.get(trip_key(r))
+        near = None if twin else next((t for t in by_fare.get(r["base_fare"], ())
+                                       if same_trip.kind(r, t) == same_trip.CODE), None)
+        if twin or near:
+            out[r["id"]] = (twin or near, bool(twin))
     return out
 
 
-def _hold_resent(c, job_id, rows):
-    """Ids of `rows` still free to approve. One slip counted in an earlier week is work again
-    (customer, 2026-09-14); a whole album uploaded again is the customer billed twice. W50 approved
-    51 such trips before anyone looked (Fiat 2026-12-14). Each waits for a person beside the row it
-    repeats; a trip new to the album goes on as usual."""
-    twins = _resent_twins(c, {r["source_album"] for r in rows if r["source_album"]}, _job_week(c, job_id))
-    for r in rows:
-        if r["id"] in twins:
-            twin, n, of = twins[r["id"]]
-            msg = (f"{SUSPECT}: อัลบั้มส่งซ้ำ {n} จาก {of} งาน — งานนี้นับแล้วในสัปดาห์ {twin['date_from']} "
-                   f"({twin['file_name']}) ถ้าไม่ให้นับอีกให้กดไม่ใช้งานนี้")
-            c.execute(update(trips).where(trips.c.id == r["id"])
-                      .values(duplicate_of=twin["id"], note=f"{msg} | {r['note']}" if r["note"] else msg))
-    return [r["id"] for r in rows if r["id"] not in twins]
+def discard_counted_elsewhere(job_id) -> int:
+    """Park the waiting rows of a job whose trip another week already counted. Returns how many.
+
+    The customer had ruled that such a slip is work again (2026-09-14). W50 then approved 178 trips
+    they had already been sent, and Fiat ordered them out, for good, on 2026-12-14. Same terms as
+    discard_settled_duplicates: the same code for the same money is parked, anything less certain
+    waits for a person beside the row it repeats, and a row a person put back (KEPT) is theirs."""
+    import same_trip
+    with engine.begin() as c:
+        week = _job_week(c, job_id)
+        rows = [dict(r) for r in c.execute(
+            select(trips.c.id, trips.c.booking_code, trips.c.base_fare, trips.c.net_earnings, trips.c.distance_km,
+                   trips.c.pickup_text, trips.c.dropoff_text, trips.c.trip_time, trips.c.note)
+            .where(trips.c.job_id == job_id, trips.c.status == "done", trips.c.committed == 0,
+                   trips.c.duplicate_of.is_(None))).mappings().all() if KEPT not in (r["note"] or "")]
+        parked = 0
+        for tid, (twin, exact) in counted_elsewhere(c, rows, week).items():
+            r = next(x for x in rows if x["id"] == tid)
+            a, b = (x["net_earnings"] if x["net_earnings"] is not None else x["base_fare"] for x in (r, twin))
+            where = f"{twin['file_name']} ที่นับแล้วในสัปดาห์ {twin['date_from']}"
+            values = {"duplicate_of": twin["id"]}
+            if exact and a is not None and b is not None and abs(a - b) <= 0.01:
+                msg = f"ทิ้งอัตโนมัติ: ซ้ำกับ {where} (ยอด {a:,.0f} ตรงกัน)"
+                values["status"] = "duplicate"
+                parked += 1
+            else:
+                why = "เลขจองเดียวกันแต่ยอดไม่ตรง" if exact else same_trip.REASON[same_trip.CODE]
+                msg = f"{SUSPECT}: {why} กับ {where} — ดูรูปคู่กัน ถ้าเที่ยวเดียวกันให้กดไม่ใช้งานนี้"
+            c.execute(update(trips).where(trips.c.id == tid)
+                      .values(**values, note=f"{msg} | {r['note']}" if r["note"] else msg))
+        return parked
 
 
 def auto_approve_job(job_id, fresh_ids=()) -> dict:
@@ -1338,7 +1370,7 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
         # approved under '(รออ่าน)' would go to the customer with that as its rider's name
         return {"approved": 0, "flagged": 0, "discarded": 0}
     mark_orphan_bottom_duplicates(job_id)
-    discarded = discard_settled_duplicates(job_id)
+    discarded = discard_settled_duplicates(job_id) + discard_counted_elsewhere(job_id)
     fresh_ids = set(fresh_ids or ())
     with engine.begin() as c:
         rows = c.execute(select(trips.c.id, trips.c.check_status, trips.c.duplicate_of,
@@ -1346,8 +1378,7 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                                 trips.c.trip_time, trips.c.kind,
                                 trips.c.net_earnings, trips.c.base_fare, trips.c.file_name,
                                 trips.c.note, trips.c.distance_km, trips.c.pickup_text,
-                                trips.c.dropoff_text, trips.c.passenger_paid,
-                                trips.c.source_album)
+                                trips.c.dropoff_text, trips.c.passenger_paid)
                          .where(trips.c.job_id == job_id, trips.c.status == "done",
                                 trips.c.committed == 0)).mappings().all()
         paired = {r[0] for r in c.execute(select(trips.c.merged_into)
@@ -1356,9 +1387,9 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
         codes = [r["booking_code"] for r in rows if r["booking_code"]]
         seen = set()
         if codes:
-            # Repeated work comes out — inside the week only (customer, 2026-09-14; see
-            # _approved_twin). A booking code approved in this week is the same trip whichever
-            # rider handed the slip in, and the approved copy stays. Short codes may be
+            # Repeated work comes out; a trip another week counts went out above
+            # (discard_counted_elsewhere). A booking code approved in this week is the same trip
+            # whichever rider handed the slip in, and the approved copy stays. Short codes may be
             # truncated, so they only count as a repeat when the fare and clock time match too.
             week = _job_week(c, job_id)
             for t in c.execute(select(trips.c.booking_code, trips.c.base_fare, trips.c.trip_time)
@@ -1416,7 +1447,6 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                       .values(duplicate_of=twin["id"],
                               note=f"{msg} | {r['note']}" if r["note"] else msg))
         ok_ids = _hold_suspects(c, job_id, [by_id[t] for t in kept])
-        ok_ids = _hold_resent(c, job_id, [by_id[t] for t in ok_ids])
 
         if ok_ids:
             c.execute(update(trips).where(trips.c.id.in_(ok_ids))

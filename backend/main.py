@@ -1368,7 +1368,7 @@ def _why_waiting(r):
         return "no_data"
     if db.customer_gap(r):
         return "nofare"
-    return "nodate"
+    return "dup" if r.get("trip_date") else "nodate"     # passed everything: another copy was approved
 
 
 @app.post("/api/review-queue/approve-passing")
@@ -1377,9 +1377,19 @@ def approve_passing(job_id: int = None):
     row that passed the checks, is not a duplicate, has a date and carries what the customer's
     file needs. Anything the system is unsure about stays put. The rider button used to call the
     whole-job commit instead, which approved rows whose numbers did not add up without saying so."""
-    rows = [r for r in db.review_queue() if job_id is None or r.get("job_id") == job_id]
+    def waiting():
+        return [r for r in db.review_queue() if job_id is None or r.get("job_id") == job_id]
+    # a code a person has just corrected can now be one another week already counts
+    for jid in {r["job_id"] for r in waiting()}:
+        db.discard_counted_elsewhere(jid)
+    rows = waiting()
     ok = [r for r in rows if r.get("check_status") == "pass" and not r.get("duplicate_of")
           and r.get("trip_date") and not r.get("seen_in_job") and not db.customer_gap(r)]
+    # one slip waiting twice: the earlier week counts it, the other stays for the round to park
+    first = {}
+    for r in sorted(ok, key=lambda r: (r.get("wk_from") or "", r["id"])):
+        first.setdefault(db.trip_key(r) or r["id"], r)
+    ok = list(first.values())
     done, failed, ids = 0, [], []
     for r in ok:
         res = db.approve_trip(r["id"])

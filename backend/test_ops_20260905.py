@@ -59,15 +59,15 @@ check("คนละไรเดอร์ code เดียวกัน: ถู�
 check("บอกไว้ว่าซ้ำกับใบไหน", "ซ้ำกับ" in (r2["note"] or ""))
 check("ใบแรกยังอยู่ครบ (เก็บของคนแรก)", db.get_trip(t1)["committed"] == 1)
 
-# คนละสัปดาห์ — 2026-09-05 Ops ให้ตัด · 2026-09-14 ลูกค้าเปลี่ยนกลับ: ข้ามสัปดาห์เป็นงาน
+# คนละสัปดาห์ — 2026-09-05 ตัด · 2026-09-14 ลูกค้าให้นับ · 2026-12-14 เฟียสให้ตัด: งานหนึ่งนับครั้งเดียว
 c = db.create_job("สมชาย", "Trips", *OTHER)
 t3 = trip(c, "A-9AAAAAAAAAAAAAV", date="2026-09-08")
 db.auto_approve_job(c)
-check("คนเดียวกัน คนละสัปดาห์: อนุมัติได้ (ลูกค้า 2026-09-14)", db.get_trip(t3)["committed"] == 1)
+check("คนเดียวกัน คนละสัปดาห์: พักเป็นงานซ้ำ", db.get_trip(t3)["status"] == "duplicate")
 c2 = db.create_job("สมหญิง", "Trips", *OTHER)
 t3b = trip(c2, "A-9AAAAAAAAAAAAAV", date="2026-09-09")
 db.auto_approve_job(c2)
-check("แต่ในสัปดาห์หลังนั้นเอง ใบที่สองยังเป็นซ้ำ", db.get_trip(t3b)["status"] == "duplicate")
+check("ใบที่สองในสัปดาห์หลังก็เป็นซ้ำ", db.get_trip(t3b)["status"] == "duplicate")
 check("คนละสัปดาห์ในหน้าอนุมัติเอง: ไม่เตือนว่าเคยอนุมัติ",
       db.committed_twins([{"booking_code": "A-9AAAAAAAAAAAAAV"}], ("2026-09-14", "2026-09-20")) == {})
 check("สัปดาห์เดียวกันในหน้าอนุมัติเอง: ยังเตือน",

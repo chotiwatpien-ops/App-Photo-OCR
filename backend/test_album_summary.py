@@ -121,7 +121,7 @@ with db.engine.begin() as c:
                      ).inserted_primary_key[0]
     c.execute(insert(db.trips).values(job_id=job, file_name=f"{C}_61+62_฿80.jpg", source_album=C,
                                       booking_code="A-CEE9", duplicate_of=twin,
-                                      status="duplicate", committed=0))  # parked by hand, twin in another week
+                                      status="duplicate", committed=0))  # a repeat of a trip another week counts
 rc = next(r for r in dr.album_overview(*W, cases(), pre) if r[1] == C)
 gc = dict(zip(dr.ALBUM_COLS, rc))
 check("❗ คู่ผิดและแถวที่กดไม่ใช้ (ต้นฉบับอยู่อีกสัปดาห์) ไม่นับเป็นงานจริง",
@@ -130,7 +130,7 @@ check("❗ จึงไม่ขึ้นว่าค้างในระบบ
 check("ยอด Ops เทียบกับงานที่รูปให้ได้จริง", gc["ต่างจากยอด Ops"] == 3 - 2, gc)
 lc = dx.summary_lines(rc)
 check("❗ การ์ดสรุปมีบรรทัดหักคู่ผิดและแถวที่กดไม่ใช้ แล้วยอดลงตัว",
-      ("คู่ผิด / กดไม่ใช้งานนี้", -2) in [(x[0], x[1]) for x in lc]
+      {("คู่ผิด / กดไม่ใช้งานนี้", -1), ("แคปจอซ้ำ / งานซ้ำหลังอ่าน", -1)} <= {(x[0], x[1]) for x in lc}
       and gc["จับคู่ได้แล้ว"] + sum(x[1] for x in lc if x[4] == "minus" and x[2] == "งาน"
                                     and x[0] != "ค้างในระบบ") == gc["งานจริง"], lc)
 

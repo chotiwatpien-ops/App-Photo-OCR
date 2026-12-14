@@ -1,8 +1,9 @@
-name: Settle doubles — ถอดเที่ยวที่ถูกอนุมัติสองครั้ง (เลขจองอ่านเพี้ยน)
+name: Settle doubles — ถอดเที่ยวที่ถูกอนุมัติสองครั้ง (เลขจองอ่านเพี้ยน · นับแล้วในสัปดาห์ก่อน)
 
 # A slip screenshotted twice whose booking code the reader got two ways at the line break was
 # approved twice (W46, ฿38). This keeps the first approved row, parks the later ones as
 # duplicates, moves their customer pictures to <group>/_ซ้ำ and writes the week's file again.
+# A trip an earlier week already counts comes out the same way (2026-12-14).
 # Same-route groups are listed for a person and left alone. Closed weeks are never touched.
 # Report-only unless `apply` is ticked.
 

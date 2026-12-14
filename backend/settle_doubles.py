@@ -5,7 +5,10 @@ W46 (Fiat 2026-11-11): one slip was screenshotted twice and its booking code rea
 the line break, so both rows were approved and ฿38 was in the customer's file twice. The round
 now holds such a row for a person (db._hold_suspects); this settles the ones approved before.
 
-Only same_trip's CODE evidence is settled here (codes a letter or two apart, same fare and
+A trip another week counted first comes out the same way (Fiat 2026-12-14: W50 had 126 left after
+two albums sent twice were voided). A row a person put back (db.KEPT) stays.
+
+Inside the week only same_trip's CODE evidence is settled (codes a letter or two apart, same fare and
 distance). For each such group the first approved row stays; every later one is parked as a
 duplicate of it, its customer picture moves to <group>/_ซ้ำ in the week's Exports folder, and the
 week's file is written again. Same-route groups are listed for a person and left alone. A closed
@@ -26,10 +29,14 @@ from week_phase3 import week_rows
 PARKED_DIR = "_ซ้ำ"
 
 
-def plan(rows):
+def plan(rows, week):
     """[(row to park, the row it repeats)] and [[rows]] of same-route groups, from the week's
     approved rows."""
-    park, route = [], []
+    rows = [r for r in rows if db.KEPT not in (r.get("note") or "")]
+    with db.engine.begin() as c:
+        before = db.counted_elsewhere(c, rows, week, earlier=True)
+    park, route = [(r, before[r["id"]][0]) for r in rows if r["id"] in before], []
+    rows = [r for r in rows if r["id"] not in before]
     for k, g in same_trip.groups(rows):
         if k != same_trip.CODE:
             route.append(g)
@@ -45,8 +52,11 @@ def plan(rows):
 
 
 def park(r, twin):
-    msg = (f"ซ้ำกับ {twin.get('customer_image') or twin.get('file_name')} ที่อนุมัติแล้ว "
-           f"({same_trip.REASON[same_trip.CODE]}) — พบหลังอนุมัติ ถอดออกจากไฟล์")
+    if twin.get("date_from"):            # from db.counted_elsewhere; a twin of the same week has none
+        what = f"{twin['file_name']} ที่นับแล้วในสัปดาห์ {twin['date_from']}"
+    else:
+        what = f"{twin.get('customer_image') or twin.get('file_name')} ที่อนุมัติแล้ว ({same_trip.REASON[same_trip.CODE]})"
+    msg = f"ซ้ำกับ {what} — พบหลังอนุมัติ ถอดออกจากไฟล์"
     with db.engine.begin() as c:
         c.execute(update(db.trips).where(db.trips.c.id == r["id"], db.trips.c.committed == 1)
                   .values(status="duplicate", committed=0, duplicate_of=twin["id"],
@@ -72,9 +82,10 @@ def run(drive, exports_id, d_from, d_to, apply, log=print):
         log(f"✗ {week_label(d_from)} ปิดแล้ว — ไม่แตะสัปดาห์ที่ส่งแล้ว")
         return 1
     rows = week_rows(d_from, d_to)
-    todo, route = plan(rows)
+    todo, route = plan(rows, (d_from, d_to))
+    before = sum(1 for _r, t in todo if t.get("date_from"))
     # the repo is public: rows are named by id and customer picture only
-    log(f"{week_label(d_from)}: อนุมัติ {len(rows):,} แถว · นับซ้ำ (เลขจองอ่านเพี้ยน) {len(todo)} แถว · "
+    log(f"{week_label(d_from)}: อนุมัติ {len(rows):,} แถว · นับแล้วในสัปดาห์ก่อน {before} แถว · นับซ้ำ (เลขจองอ่านเพี้ยน) {len(todo) - before} แถว · "
         f"เส้นทางเดียวกัน (ให้คนดู) {len(route)} ชุด")
     for r, twin in todo:
         log(f"  ถอด #{r['id']} {r.get('customer_image')} ฿{r.get('base_fare')} — ซ้ำกับ #{twin['id']} {twin.get('customer_image')}")
