@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
+import { embeddedFonts, savePicture } from './capture.js'
 import Icon from './Icon.jsx'
 
 // สรุปงาน — each Admin's work of one week and the week's file by Service Type (Fiat 2026-12-16,
@@ -106,6 +107,9 @@ export default function ReportView() {
   const [r, setR] = useState(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState({})
+  const page = useRef(null)
+  useEffect(() => { embeddedFonts() }, [])
+  const [saving, setSaving] = useState('')
 
   useEffect(() => {
     let live = true
@@ -121,9 +125,18 @@ export default function ReportView() {
   const everyone = r.groups.flatMap((g) => g.rows)
   const toggle = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }))
   const W = wk(r.label)
+  const save = async () => {
+    setSaving('กำลังทำรูป…')
+    try {
+      const how = await savePicture(page.current, `สรุปงาน-${W}.png`)
+      setSaving(how === 'downloaded' ? 'บันทึกรูปแล้ว' : '')
+    } catch (e) {
+      setSaving(`ทำรูปไม่สำเร็จ: ${e.message}`)
+    }
+  }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={page} className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-sm text-muted">
@@ -131,6 +144,7 @@ export default function ReportView() {
           </p>
           <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight">สรุปงาน {W} ทุกชนิดรถ ราย Admin</h1>
         </div>
+        <div data-capture-skip className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="เลือกสัปดาห์" className="flex gap-2 overflow-x-auto">
           {r.weeks.slice(0, 4).reverse().map((w) => {
             const on = w.date_from === r.week
@@ -141,6 +155,12 @@ export default function ReportView() {
               </button>
             )
           })}
+        </div>
+        <button onClick={save} disabled={saving === 'กำลังทำรูป…'}
+          className="min-h-10 px-4 rounded-lg border border-line bg-white hover:bg-ground text-sm flex items-center gap-2 disabled:opacity-60">
+          <Icon name="download" size={18} />บันทึกเป็นรูป
+        </button>
+        {saving && <span role="status" className="text-sm text-muted">{saving}</span>}
         </div>
       </div>
 
