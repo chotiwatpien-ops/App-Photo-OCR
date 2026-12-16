@@ -44,4 +44,15 @@ for net, turbo, toll, pt, want in ((206, 10, 50, 254, 196), (114, 5, 15, 135, 10
     check(f"คุณได้รับ {net} · Turbo {turbo} · ทางด่วน {toll}: ค่ารอบ {want}",
           (r["base_fare"], r["tolls"], r["check_status"]) == (want, toll, "pass"), (r["base_fare"], r["tolls"], r["check_status"]))
 
+# W50, 2026-12-16: 36 rows went into the file with no base fare. Their passenger block balanced
+# (fare - Grab's cut = net), so the reading passed without a base and nothing worked it out.
+for net, turbo, pt, gc, svc in ((44, 0, 52, 8, "Saver Bike"), (125, 6, 169, 44, "Standard Car")):
+    tid = db.create_trip(job, f"ก_3+4_฿{net}.jpg", None, "image/jpeg")
+    pipeline.apply_extraction(tid, job, {"kind": "full", "service_type": svc, "net_earnings": net, "base_fare": None,
+                                         "turbo": turbo, "passenger_total": pt, "grab_commission": gc,
+                                         "booking_code": f"A-A5PASS{net}ZZZZAV"})
+    r = db.get_trip(tid)
+    check(f"ยอดผู้โดยสารลงตัวแต่ไม่มีค่ารอบ (คุณได้รับ {net}): ยังคิดค่ารอบให้", r["base_fare"] == net - turbo,
+          (r["base_fare"], r["check_status"]))
+
 sys.exit(0 if ok else 1)

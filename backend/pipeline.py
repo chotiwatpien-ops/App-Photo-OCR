@@ -98,7 +98,12 @@ def pair_fragments(job_id) -> int:
             other_net = bot.get("net_earnings") if top.get("net_earnings") is not None else None
             m = {**top, **fields}
             tip = _num(m.get("tip")) or 0
-            if fields["check_status"] == "pass":
+            if fields["check_status"] == "pass" and m.get("base_fare") is None:
+                tnote = _repair_money(m)
+                if tnote:
+                    fields["base_fare"] = m["base_fare"]
+                    fields["check_status"] = _check(m)
+            elif fields["check_status"] == "pass":
                 # a turbo filled into the top before the merge balances this check by itself
                 if ("เติม Turbo" in (top.get("note") or "") and top.get("turbo")
                         and m.get("turbo") == top.get("turbo") and not net_witnessed(m, other_net)):
@@ -711,7 +716,9 @@ def apply_extraction(trip_id: int, job_id: int, data: dict) -> str:
             # deriving the base here would balance the identity whichever way the tip went
             turbo_note = tip_unsure_note(raw_bonus, tip)
         else:
-            if extractor.arithmetic_check(data) != "pass":
+            # a passenger block that balances passes the check without a base, and the
+            # customer's file still needs one (W50: 36 rows went in empty)
+            if extractor.arithmetic_check(data) != "pass" or data.get("base_fare") is None:
                 turbo_note = _repair_money(data)
             if extractor.arithmetic_check(data) != "pass":
                 filled = _fill_hidden_turbo(data)
