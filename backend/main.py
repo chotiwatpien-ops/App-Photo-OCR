@@ -768,6 +768,26 @@ def accounting_albums(week: str):
     return d["accounting"]
 
 
+@app.get("/api/report/weekly")
+def weekly_report(week: str = ""):
+    """The สรุปงาน tab: each Admin's work of one week and the week's file by Service Type
+    (accounting.weekly). Kept with the week's cached view, like the album report."""
+    from datetime import date, timedelta
+
+    import accounting
+    from ingest import week_label
+    weeks_ = _dup_weeks()
+    if not weeks_:
+        return {"weeks": [], "week": None}
+    shut = db.closed_weeks()
+    w = week if week in weeks_ else weeks_[0]
+    d = _dup_week(w)
+    if "weekly" not in d:
+        d["weekly"] = accounting.weekly(
+            accounting.build(w, (date.fromisoformat(w) + timedelta(days=6)).isoformat()))
+    return {**d["weekly"], "weeks": [{"date_from": x, "label": week_label(x), "closed": x in shut} for x in weeks_]}
+
+
 @app.get("/api/accounting.xlsx")
 def accounting_xlsx(week: str):
     """What each Admin sent in the week and what came of it, for accounting to pay from."""

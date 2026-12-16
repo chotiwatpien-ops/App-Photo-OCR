@@ -99,6 +99,8 @@ export const api = {
   duplicateReportUrl: (week) => `/api/duplicates/report.xlsx?week=${week}`,
   accountingReportUrl: (week) => `/api/accounting.xlsx?week=${week}`,
   accountingAlbums: (week) => fetch(`/api/accounting/albums?week=${week}`).then(handle),
+  // the สรุปงาน tab — each Admin's work of one week and the file by Service Type
+  weeklyReport: (week = '') => fetch(`/api/report/weekly?week=${week}`).then(handle),
   weekFileUrl: (week) => `/api/export/week?week=${week}`,
   spreadDates: (jobId, allRows = false) =>
     fetch(`/api/jobs/${jobId}/spread-dates?all_rows=${allRows}`, { method: 'POST' }).then(handle),

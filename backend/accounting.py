@@ -46,7 +46,11 @@ WHEEL = re.compile(r"^\s*(?:\d\s*W)\s*[-_ ]*(?:(?:win|home|taxi)\b\s*[-_ ]*)?", 
 ALBUM_INTO = {"2W Karnjana ทดสอบ": "2W Karnjana 1748 งาน"}
 # One Admin whose albums Ops name more than one way
 # (Fiat 2026-11-25: Parichart = Parichat; Karnjana = Kachana = Kanchana)
-ADMIN_AS = {"Parichart": "Parichat", "Karnjana": "Kanchana", "Kachana": "Kanchana"}
+ADMIN_AS = {"Parichart": "Parichat", "Karnjana": "Kanchana", "Kachana": "Kanchana", "P.bear": "P'Bear"}
+NO_ADMIN = "ไม่มีชื่อ Admin"                     # '4W Phase3 26Jobs 9Dec': a batch with no Admin named
+# The front of a name in one script: 'ParichartบูมSV' is Parichart's album for บูม, and 'P'Bear41'
+# keeps its apostrophe. A tier glued to the name ('TaeStd6') is not part of it.
+NAME = re.compile(r"[A-Za-z]+(?:['.][A-Za-z]+)*|[\u0E00-\u0E7F]+")
 
 
 def canon(album):
@@ -63,11 +67,14 @@ def admin_of(album):
 
     A best reading of names Ops type by hand; the sheet shows it beside the album so a wrong
     one is seen."""
-    rest = PHASE.sub("", WHEEL.sub("", album or ""))
-    m = re.match(r"([A-Za-z฀-๿]+)", rest)
+    rest = PHASE.sub("", WHEEL.sub("", album or "")).strip()
+    if re.match(r"\d+\s*jobs\b", rest, re.I):
+        return NO_ADMIN
+    m = NAME.match(rest)
     if not m:
         return album or "ไม่รู้อัลบั้ม"
-    name = re.sub(r"(งาน|รวม)+$", "", m.group(1)) or m.group(1)
+    name = re.sub(r"(งาน|รวม)+$", "", m.group(0)) or m.group(0)
+    name = re.sub(r"(?<=[a-z])(Std|Sv|SV)$", "", name)
     name = name[:1].upper() + name[1:] if name.isascii() else name
     return ADMIN_AS.get(name, name)
 
@@ -220,6 +227,10 @@ def build(d_from, d_to):
     earlier = {a for a, w in first.items() if w < d_from}          # an earlier week's report holds them
     from_earlier = collections.Counter(album_of(r) for r in week_rows if album_of(r) in earlier
                                        and r["status"] == "done" and r["committed"] == 1)
+    earlier_by_service = collections.defaultdict(collections.Counter)
+    for r in week_rows:
+        if album_of(r) in earlier and r["status"] == "done" and r["committed"] == 1:
+            earlier_by_service[album_of(r)][car_is_standard((r.get("service_type") or "").strip()) or "ไม่รู้ประเภท"] += 1
     rows = [r for r in week_rows if album_of(r) not in earlier]
     mine = {album_of(r) for r in rows}
     later = _later_rows(_raw_names({a for a in pool_albums if a in mine}), d_to)
@@ -367,7 +378,76 @@ def build(d_from, d_to):
     return {"week": week_label(d_from), "d_from": d_from, "d_to": d_to, "closed": closed,
             "made_at": db._now(), "albums": albums, "admins": admins, "items": items,
             "total": _total(albums, admin="รวม", albums=len(albums)),
-            "from_earlier": dict(from_earlier)}
+            "from_earlier": dict(from_earlier),
+            "earlier_by_service": {a: dict(c) for a, c in earlier_by_service.items()}}
+
+
+# An album mostly repeated or voided was sent again (W50: ลุงวี57 lotซ้ำ). Its halves left unpaired
+# are the repeated trips' other halves, deliberately not paired: nothing to ask the Admin for.
+RESENT_MIN, RESENT_SHARE = 5, 0.5
+
+
+def wheel_of(album):
+    m = re.match(r"\s*(\d)\s*W", album or "", re.I)
+    return f"{m.group(1)}W" if m else "อื่นๆ"
+
+
+def weekly(data):
+    """The สรุปงาน page: one line per Admin (and wheel) with where the work they sent went, and what
+    the week's file holds by Service Type, counted under the Admin of the album each row came from."""
+    import config
+
+    def blank(admin, wheel):
+        return {"admin": admin, "wheel": wheel, "albums": [], "sent": 0, "usable": 0, "here": 0, "later": 0,
+                "earlier": 0, "dup": 0, "unusable": 0, "waiting": 0, "lone": 0, "lone_pictures": 0,
+                "file": {s: 0 for s in SERVICES}}
+
+    by = {}
+    for x in data["albums"]:
+        a = x["album"]
+        r = by.setdefault((wheel_of(a), admin_of(a)), blank(admin_of(a), wheel_of(a)))
+        resent = x["jobs"] >= RESENT_MIN and x["dup"] + x[VOIDED] >= RESENT_SHARE * x["jobs"]
+        lone, pics = (0, 0) if resent else (x["problem"], x[UNPAIRED])
+        line = {"album": a, "sent": x["jobs"], "usable": x["final"], "here": x["used_here"], "later": x["used_later"],
+                "dup": x["dup"] + (x["problem"] if resent else 0), "unusable": x["other"], "waiting": x["in_progress"],
+                "lone": lone, "lone_pictures": pics, "file": {s: x[s] for s in SERVICES}}
+        r["albums"].append(line)
+        for k in ("sent", "usable", "here", "later", "dup", "unusable", "waiting", "lone", "lone_pictures"):
+            r[k] += line[k]
+        for s in SERVICES:
+            r["file"][s] += x[s]
+    for a, svc in data.get("earlier_by_service", {}).items():
+        r = by.setdefault((wheel_of(a), admin_of(a)), blank(admin_of(a), wheel_of(a)))
+        for s, k in svc.items():
+            r["earlier"] += k
+            if s in r["file"]:
+                r["file"][s] += k
+
+    def total(rows, admin):
+        t = blank(admin, None)
+        del t["albums"]
+        for r in rows:
+            for k in t:
+                if k == "file":
+                    for s in SERVICES:
+                        t["file"][s] += r["file"][s]
+                elif isinstance(t[k], int):
+                    t[k] += r[k]
+        t["total"] = sum(t["file"].values())
+        return t
+
+    for r in by.values():
+        r["total"] = sum(r["file"].values())
+    order = {"2W": 0, "4W": 1}
+    groups = []
+    for wheel in sorted({w for w, _ in by}, key=lambda w: (order.get(w, 2), w)):
+        rows = sorted((r for (w, _), r in by.items() if w == wheel), key=lambda r: (-r["total"], -r["sent"], r["admin"]))
+        groups.append({"wheel": wheel, "rows": rows, "total": total(rows, f"รวม {wheel}")})
+    everyone = [r for g in groups for r in g["rows"]]
+    grand = total(everyone, "รวมทั้งหมด")
+    return {"week": data["d_from"], "label": data["week"], "d_from": data["d_from"], "d_to": data["d_to"],
+            "closed": data["closed"], "made_at": data["made_at"], "target": config.WEEKLY_TARGET_PER_GROUP,
+            "services": dict(grand["file"]), "groups": groups, "total": grand}
 
 
 def album_report(data):

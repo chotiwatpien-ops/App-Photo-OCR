@@ -6,6 +6,7 @@ import Home from './Home.jsx'
 import Icon from './Icon.jsx'
 import Overview from './Overview.jsx'
 import DataView from './DataView.jsx'
+import ReportView from './ReportView.jsx'
 import DupAlbums from './DupAlbums.jsx'
 import CloseWeek from './CloseWeek.jsx'
 import Login from './Login.jsx'
@@ -59,7 +60,7 @@ function ExportBar() {
   )
 }
 
-const TABS = ['overview', 'queue', 'dups', 'data', 'close', 'tools', 'key', 'home', 'dashboard']
+const TABS = ['overview', 'queue', 'dups', 'report', 'data', 'close', 'tools', 'key', 'home', 'dashboard']
 
 export default function App() {
   const [auth, setAuth] = useState(null) // {auth_required, logged_in}
@@ -108,7 +109,7 @@ export default function App() {
   }, [activeJob])
 
   useEffect(() => {
-    const names = { overview: 'ภาพรวม', queue: 'คิวตรวจ', dups: 'งานซ้ำ', data: 'ข้อมูล', close: 'ปิดสัปดาห์', tools: 'เครื่องมือเพิ่มเติม', key: 'ชุดเฉลย' }
+    const names = { overview: 'ภาพรวม', queue: 'คิวตรวจ', dups: 'งานซ้ำ', report: 'สรุปงาน', data: 'ค้นหางาน', close: 'ปิดสัปดาห์', tools: 'เครื่องมือเพิ่มเติม', key: 'ชุดเฉลย' }
     const here = window.location.hash === '#support' ? 'Support' : activeJob ? activeJob.driver_name : names[view]
     document.title = here ? `${here} · Rider Photo OCR` : 'Rider Photo OCR'
   }, [view, activeJob])
@@ -122,10 +123,10 @@ export default function App() {
   // five tabs: what the customer does every week, in the order they do it (redesign 2026-10)
   const NAV = [
     ['overview', 'ภาพรวม', 'overview'], ['queue', 'คิวตรวจ', 'queue'], ['dups', 'งานซ้ำ', 'dups'],
-    ['data', 'ข้อมูล', 'data'], ['close', 'ปิดสัปดาห์', 'close'],
+    ['report', 'สรุปงาน', 'data'], ['close', 'ปิดสัปดาห์', 'close'],
   ]
   // what is needed now and then lives behind the gear, off the five tabs
-  const MORE = [['key', 'ชุดเฉลย: วัดความแม่นยำ AI'], ['tools', 'เครื่องมือเพิ่มเติม'], ['home', 'หน้าจอเดิม: การอ่านรูป'], ['dashboard', 'หน้าจอเดิม: Dashboard']]
+  const MORE = [['data', 'ค้นหางาน (ตารางข้อมูลเดิม)'], ['key', 'ชุดเฉลย: วัดความแม่นยำ AI'], ['tools', 'เครื่องมือเพิ่มเติม'], ['home', 'หน้าจอเดิม: การอ่านรูป'], ['dashboard', 'หน้าจอเดิม: Dashboard']]
   const go = (k) => {
     setActiveJob(null); setView(k); window.scrollTo(0, 0)
     try { window.history.replaceState(null, '', `#${k}`) } catch { /* sandboxed */ }
@@ -207,6 +208,8 @@ export default function App() {
           <Home onOpenJob={openJob} onJobCreated={(job) => { setActiveJob(job); refreshJobs() }} />
         ) : view === 'dashboard' ? (
           <Dashboard onOpenJob={openJob} onGoQueue={() => setView('queue')} />
+        ) : view === 'report' ? (
+          <ReportView />
         ) : view === 'data' ? (
           <DataView onOpenJob={openJob} />
         ) : view === 'queue' ? (
