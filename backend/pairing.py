@@ -900,14 +900,16 @@ def _green_is_tip(nets, greens, seq, cards=()):
 
 def _extra_printed(seq, income):
     """Does the bottom open with the driver's own extra-income card ('อินเซนทีฟเทอร์โบ 4 ·
-    รวมรายได้เพิ่มเติม ฿4') before the passenger's card? Those figures are small next to the round
-    income, and the passenger's card opens with the first figure that is not."""
+    รวมรายได้เพิ่มเติม ฿4') before the passenger's card? The card prints its lines and then their
+    total, all small next to the round income. A lone small figure is not that card: Test 8's
+    bottoms open with the passenger's ฿90 discount."""
+    run = []
     for x in seq or []:
         if x > 0.5 * income:
-            return False
+            break
         if x > 0:
-            return True
-    return False
+            run.append(x)
+    return len(run) >= 2 and abs(run[-1] - sum(run[:-1])) < 0.01
 
 
 def _by_fee_card(nets, cards, nums, card_figs, neighbours=False, seq=None):
