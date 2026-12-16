@@ -369,9 +369,9 @@ const CHIPS = [
   ['nofare', 'ไม่มี Passenger Fare', PILL.warn], ['nodate', 'ไม่มีวันที่', PILL.wait], ['ready', 'ผ่าน รอกด', PILL.ok],
 ]
 const isPart2 = (t) => (t.note || '').startsWith('รวม 2 รูป')
-const passing = (t) => t.check_status === 'pass' && !t.duplicate_of && t.trip_date && !t.seen_in_job && !t.customer_gap
+const passing = (t) => t.check_status === 'pass' && t.base_fare != null && !t.duplicate_of && t.trip_date && !t.seen_in_job && !t.customer_gap
 /** Why the approve button is off for this row, or '' when it can be pressed. */
-const cannotApprove = (t) => (!t.trip_date ? 'ใส่วันที่ก่อน' : t.customer_gap ? 'กรอก Passenger Fare ก่อน' : '')
+const cannotApprove = (t) => (!t.trip_date ? 'ใส่วันที่ก่อน' : t.base_fare == null ? 'กรอกค่ารอบก่อน' : t.customer_gap ? 'กรอก Passenger Fare ก่อน' : '')
 
 export default function ReviewQueue({ onOpenJob, onCount }) {
   const [rows, setRows] = useState(null)

@@ -898,6 +898,18 @@ def _green_is_tip(nets, greens, seq, cards=()):
     return None
 
 
+def _extra_printed(seq, income):
+    """Does the bottom open with the driver's own extra-income card ('อินเซนทีฟเทอร์โบ 4 ·
+    รวมรายได้เพิ่มเติม ฿4') before the passenger's card? Those figures are small next to the round
+    income, and the passenger's card opens with the first figure that is not."""
+    for x in seq or []:
+        if x > 0.5 * income:
+            return False
+        if x > 0:
+            return True
+    return False
+
+
 def _by_fee_card(nets, cards, nums, card_figs, neighbours=False, seq=None):
     """Tier 0/1 measured against the income the fee card prints, else tier 4, else None.
 
@@ -915,6 +927,11 @@ def _by_fee_card(nets, cards, nums, card_figs, neighbours=False, seq=None):
     best = None
     for net in nets:
         for _a, inc, _c in cards:
+            if abs(net - inc) < 0.01 and _extra_printed(seq, inc):
+                # The bottom adds an incentive to this income, so its rider took home more than
+                # the income: a top whose net IS the income is another trip. W50 Aun95: ฿83 = 79
+                # + 4 sat on a bottom earning 83 + 4, and the ฿87 top it belonged to lost it.
+                continue
             pool = [n for n in nums if n not in card_figs and 0 < n <= 0.5 * inc]
             t = _tier_one(net, inc, pool)
             if t in (0, 1) and (best is None or t < best):

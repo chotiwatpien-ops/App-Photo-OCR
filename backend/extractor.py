@@ -254,7 +254,10 @@ def fix_passenger_total(data: dict) -> dict:
     is left alone rather than replaced with a guess. Mutates and returns data.
     """
     pt, paid, base = _n(data.get("passenger_total")), _n(data.get("passenger_paid")), _n(data.get("base_fare"))
-    if pt is None:
+    if pt is None or (_n(data.get("app_fee")) or 0) < 0:
+        # The new screen prints the app fee as a deduction, and its fee card's fare is the fare.
+        # Rewriting it there to fit a base from the top half hid a wrong pair from the halves check
+        # (W50 #61866: 110 made 107 = the other trip's 79 + Grab's 28).
         return data
     extras = receipt_extras(data)
     fixed = None

@@ -55,4 +55,16 @@ for net, turbo, pt, gc, svc in ((44, 0, 52, 8, "Saver Bike"), (125, 6, 169, 44, 
     check(f"ยอดผู้โดยสารลงตัวแต่ไม่มีค่ารอบ (คุณได้รับ {net}): ยังคิดค่ารอบให้", r["base_fare"] == net - turbo,
           (r["base_fare"], r["check_status"]))
 
+# --- whatever the reading, a row with no base fare is never approved -------------------------------
+bare = db.create_trip(job, "ก_9+10_฿60.jpg", None, "image/jpeg")
+db.update_trip(bare, {"status": "done", "check_status": "pass", "kind": "full", "net_earnings": 60,
+                      "base_fare": None, "passenger_paid": 70, "trip_date": "2026-12-08",
+                      "booking_code": "A-A5NOBASE60ZZAV", "service_type": "Standard Car"})
+db.auto_approve_job(job)
+check("รอบอนุมัติไม่รับแถวที่ไม่มีค่ารอบ", db.get_trip(bare)["committed"] == 0)
+check("ปุ่มอนุมัติบอกเหตุผล", db.approve_trip(bare).get("error") == db.NO_BASE, db.approve_trip(bare))
+import week_audit                                               # noqa: E402
+import close_week                                               # noqa: E402
+check("ค่ารอบว่างในไฟล์ขวางการปิดสัปดาห์", "ค่ารอบเป็น0" in close_week.BLOCKING)
+
 sys.exit(0 if ok else 1)

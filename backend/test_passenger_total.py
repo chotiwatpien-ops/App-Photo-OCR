@@ -52,6 +52,13 @@ sorathorn7 = {"base_fare": 469, "grab_commission": 156, "passenger_total": 860,
 check("สรธร7: 860 → 625", fare(sorathorn7) == 625)
 
 # --- หน้าจอใหม่: ห้ามแตะ ------------------------------------------------------------------
+# W50 #61866 (2026-12-16): the bottom printed fare 110, round income 83, Grab 28, and the top came
+# from another trip (base 79). 79 + 28 = 107 sat 3 from 110, the ฿4 international fee 'explained'
+# the gap, and the fare was rewritten to 107 — which hid the wrong pair from the halves check.
+# The new screen prints the app fee as a deduction; its fare card is the fare.
+w50 = {"base_fare": 79, "grab_commission": 28, "passenger_total": 110, "passenger_paid": 134,
+       "app_fee": -20, "intl_fee": 4, "tolls": 0, "tip": 0}
+check("#61866 (จอใหม่ ค่าแอปเป็นลบ): ค่าโดยสาร 110 คงไว้", fare(w50) == 110)
 # WK33-ประพันธ์1: 262 − 20 + 79 = 321 — ค่าธรรมเนียมแอปเป็นลบ อยู่ในยอดรวมอยู่แล้ว
 prapan1 = {"base_fare": 241, "grab_commission": 80, "passenger_total": 321,
            "passenger_paid": 262, "app_fee": -20, "other_adjustments": 79,

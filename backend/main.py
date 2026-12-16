@@ -365,6 +365,9 @@ def commit(job_id: int, force: bool = False):
     missing = [t["file_name"] for t in done if not t["trip_date"]]
     if missing:
         raise HTTPException(400, f"ยังไม่ได้ระบุวันที่: {', '.join(missing[:5])}")
+    bare = [t["file_name"] for t in done if t.get("base_fare") is None]
+    if bare:
+        raise HTTPException(400, f"{db.NO_BASE} · {len(bare)} แถว: {', '.join(bare[:5])}")
     gaps = [t for t in done if db.customer_gap(t)]
     if gaps:
         raise HTTPException(400, f"{db.customer_gap(gaps[0])} · {len(gaps)} แถว: "
@@ -1384,7 +1387,7 @@ def _why_waiting(r):
         return "dup"
     if r.get("check_status") == "fail":
         return "fail"
-    if r.get("check_status") != "pass":
+    if r.get("check_status") != "pass" or r.get("base_fare") is None:
         return "no_data"
     if db.customer_gap(r):
         return "nofare"
@@ -1404,7 +1407,8 @@ def approve_passing(job_id: int = None):
         db.discard_counted_elsewhere(jid)
     rows = waiting()
     ok = [r for r in rows if r.get("check_status") == "pass" and not r.get("duplicate_of")
-          and r.get("trip_date") and not r.get("seen_in_job") and not db.customer_gap(r)]
+          and r.get("trip_date") and not r.get("seen_in_job") and not db.customer_gap(r)
+          and r.get("base_fare") is not None]
     # one slip waiting twice: the earlier week counts it, the other stays for the round to park
     first = {}
     for r in sorted(ok, key=lambda r: (r.get("wk_from") or "", r["id"])):

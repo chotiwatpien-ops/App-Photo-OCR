@@ -924,6 +924,12 @@ CUSTOMER_REQUIRED = (
 )
 
 
+# The customer's file has a base-fare column; W50 approved 36 rows with it empty (2026-12-16). Kept
+# apart from CUSTOMER_REQUIRED, whose one reason the queue and the refill tools read as 'no Passenger
+# Fare'.
+NO_BASE = "ไม่มีค่ารอบ (ค่าโดยสารพื้นฐาน) — กรอกจากรูปก่อนอนุมัติ"
+
+
 def customer_gap(row):
     """Why this row cannot go to the customer (the reason of the first field CUSTOMER_REQUIRED names
     that it lacks), or None. Every approve path, the round's release sweep and the close's audit
@@ -1407,6 +1413,7 @@ def auto_approve_job(job_id, fresh_ids=()) -> dict:
                   # ones matching a counted trip carry duplicate_of and are excluded here.
                   and not _is_repeat(r, seen)
                   and not customer_gap(r)
+                  and r["base_fare"] is not None
                   # a person put it back: they approve it, the round does not decide for them
                   and KEPT not in (r["note"] or "")
                   # a top half read this very round with no lower half yet: wait one round
@@ -2416,6 +2423,8 @@ def approve_trip(trip_id) -> dict:
             return {"error": "ยังไม่ได้ระบุวันที่"}
         if gap := customer_gap(t):
             return {"error": gap}
+        if t["base_fare"] is None:
+            return {"error": NO_BASE}
         # money guard: this trip is already approved in the same week — approving it again is the
         # exact path that put 52 duplicate rows in the workbook. Any rider, as the round counts a
         # repeat (customer 2026-09-14); it checked the same rider only until verify-duplicate-guard
