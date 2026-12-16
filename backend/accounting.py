@@ -40,13 +40,17 @@ WAITING_PAIR = "รูปครึ่งยังไม่เจอคู่"   
 READING, REVIEW, FILING = "รออ่าน", "รอคนตรวจ", "รอลงไฟล์"
 TAG = re.compile(r"_(\d+)\+(\d+)_฿")
 PHASE = re.compile(r"^phase\s*\d*\s*", re.I)    # '4W Phase3 Aun 88งาน': Phase3 is the batch, Aun the Admin
-WHEEL = re.compile(r"^\s*(?:\d\s*W)\s*[-_ ]*(?:(?:win|home|taxi)\b\s*[-_ ]*)?", re.I)
+# 'Win' before a name is the old channel ('2W-Win Kanchanasave'); before a count it is the Admin
+# ('4W Win 79 งาน').
+WHEEL = re.compile(r"^\s*(?:\d\s*W)\s*[-_ ]*(?:(?:win|home|taxi)\b\s*[-_ ]*(?=[^\d\s]))?", re.I)
 # Part of an album Ops uploaded under another name. W46: 1,728 + these 20 = the 1,748 in the name
 # of the album they came from (Fiat 2026-11-18: count them as one).
 ALBUM_INTO = {"2W Karnjana ทดสอบ": "2W Karnjana 1748 งาน"}
 # One Admin whose albums Ops name more than one way
 # (Fiat 2026-11-25: Parichart = Parichat; Karnjana = Kachana = Kanchana)
-ADMIN_AS = {"Parichart": "Parichat", "Karnjana": "Kanchana", "Kachana": "Kanchana", "P.bear": "P'Bear"}
+# Fiat 2026-12-16: Winnn, Wiinn and Winn are Win; VEE is Vee.
+ADMIN_AS = {"Parichart": "Parichat", "Karnjana": "Kanchana", "Kachana": "Kanchana", "P.bear": "P'Bear",
+            "Winnn": "Win", "Wiinn": "Win", "Winn": "Win", "VEE": "Vee"}
 NO_ADMIN = "ไม่มีชื่อ Admin"                     # '4W Phase3 26Jobs 9Dec': a batch with no Admin named
 # The front of a name in one script: 'ParichartบูมSV' is Parichart's album for บูม, and 'P'Bear41'
 # keeps its apostrophe. A tier glued to the name ('TaeStd6') is not part of it.
