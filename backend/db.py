@@ -1297,12 +1297,19 @@ def counted_elsewhere(c, rows, week, earlier=False):
     """{row id: (its counted row in another week, exact)} for the rows whose trip is already counted
     there. exact = the same trip_key; otherwise same_trip's CODE evidence (a code cut short or read a
     letter or two differently). earlier=True looks at the weeks before this one only."""
-    import same_trip
+    return match_counted(rows, counted_candidates(c, rows, week, earlier))
+
+
+def counted_candidates(c, rows, week, earlier=False):
+    """The counted rows of other weeks that could be one of `rows`: one query, nothing else, so a
+    caller can let go of the connection before matching. A whole week's matching took Render
+    minutes, the transaction sat open meanwhile, and the server dropped it: the close plan of W50
+    failed twice on its COMMIT (2026-12-19)."""
     codes = {r["booking_code"] for r in rows if r["booking_code"]}
     if not codes:
-        return {}
+        return []
     other = jobs.c.date_from < week[0] if earlier else jobs.c.date_from != week[0]
-    counted = [dict(t) for t in c.execute(
+    return [dict(t) for t in c.execute(
         select(trips.c.id, trips.c.file_name, trips.c.booking_code, trips.c.base_fare, trips.c.net_earnings,
                trips.c.distance_km, trips.c.pickup_text, trips.c.dropoff_text, trips.c.trip_time,
                trips.c.customer_image, jobs.c.date_from)
@@ -1312,17 +1319,38 @@ def counted_elsewhere(c, rows, week, earlier=False):
                | (trips.c.base_fare.in_({r["base_fare"] for r in rows if r["base_fare"] is not None})
                   & trips.c.distance_km.in_({r["distance_km"] for r in rows if r["distance_km"] is not None})))
         .order_by(trips.c.id)).mappings().all()]
-    by_key, by_fare = {}, {}
+
+
+def match_counted(rows, counted):
+    """counted_elsewhere's answer from counted_candidates' rows, without the database.
+
+    same_trip's CODE needs the same base fare and, when both rows have one, the same distance, so a
+    row is only held against the candidates of its own fare and distance (or with no distance).
+    Held against every candidate of its fare, a week of 4,410 rows ran into millions of checks."""
+    import same_trip
+    by_key, by_fare, by_trip, no_km = {}, {}, {}, {}
     for t in counted:
         by_key.setdefault(trip_key(t), t)
-        by_fare.setdefault(t["base_fare"], []).append(t)
+        if t["base_fare"] is None:
+            continue
+        fare = round(t["base_fare"], 2)
+        by_fare.setdefault(fare, []).append(t)
+        if t["distance_km"] is None:
+            no_km.setdefault(fare, []).append(t)
+        else:
+            by_trip.setdefault((fare, round(t["distance_km"], 2)), []).append(t)
     out = {}
     for r in rows:
         if not r["booking_code"]:
             continue
         twin = by_key.get(trip_key(r))
-        near = None if twin else next((t for t in by_fare.get(r["base_fare"], ())
-                                       if same_trip.kind(r, t) == same_trip.CODE), None)
+        near = None
+        if not twin and r["base_fare"] is not None:
+            fare = round(r["base_fare"], 2)
+            pool = (by_fare.get(fare, ()) if r["distance_km"] is None else
+                    sorted(by_trip.get((fare, round(r["distance_km"], 2)), []) + no_km.get(fare, []),
+                           key=lambda t: t["id"]))
+            near = next((t for t in pool if same_trip.kind(r, t) == same_trip.CODE), None)
         if twin or near:
             out[r["id"]] = (twin or near, bool(twin))
     return out

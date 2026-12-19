@@ -34,7 +34,8 @@ def plan(rows, week):
     approved rows."""
     rows = [r for r in rows if db.KEPT not in (r.get("note") or "")]
     with db.engine.begin() as c:
-        before = db.counted_elsewhere(c, rows, week, earlier=True)
+        counted = db.counted_candidates(c, rows, week, earlier=True)
+    before = db.match_counted(rows, counted)
     park, route = [(r, before[r["id"]][0]) for r in rows if r["id"] in before], []
     rows = [r for r in rows if r["id"] not in before]
     for k, g in same_trip.groups(rows):

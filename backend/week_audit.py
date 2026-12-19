@@ -51,8 +51,9 @@ def counted_twice_across(rows):
     (db.discard_counted_elsewhere, 2026-12-14)."""
     if not rows:
         return []
-    with db.engine.begin() as c:
-        found = db.counted_elsewhere(c, rows, db._job_week(c, rows[0]["job_id"]))
+    with db.engine.begin() as c:      # the query only: matching a whole week must not hold it open
+        counted = db.counted_candidates(c, rows, db._job_week(c, rows[0]["job_id"]))
+    found = db.match_counted(rows, counted)
     return [[r, found[r["id"]][0]] for r in rows if r["id"] in found]
 
 
