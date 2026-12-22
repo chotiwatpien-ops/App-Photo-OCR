@@ -41,7 +41,7 @@ for name, want in (("2W Parichart กล้าStd37 7Dec", "Parichat"), ("2W Par
                    # Fiat 2026-12-16: one Admin each, however the album spells it
                    ("2W Winnn ขาว 720 งาน", "Win"), ("2W Wiinn ดำ 303 งาน", "Win"), ("2W Winn 200 งาน", "Win"),
                    ("4W Phase3 Win94 12Dec", "Win"), ("4W Win 79 งาน", "Win"), ("2W-Win Kanchanasave", "Kanchanasave"),
-                   ("4W VEE  2 Dec", "Vee"), ("4W Phase3 Vee28 9Dec", "Vee")):
+                   ("2W Parichartt เลิศ 89 งาน", "Parichat"), ("4W VEE  2 Dec", "Vee"), ("4W Phase3 Vee28 9Dec", "Vee")):
     check(f"Admin ของ {name!r} = {want}", accounting.admin_of(name) == want, accounting.admin_of(name))
 
 PREV, W, NEXT = ("2026-11-30", "2026-12-06"), ("2026-12-07", "2026-12-13"), ("2026-12-14", "2026-12-20")
