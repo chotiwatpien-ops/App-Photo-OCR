@@ -70,7 +70,7 @@ check("เลขจองใกล้กันแต่ค่ารอบต่�
 check("❗ ไม่ตรงกับงานไหน → ยกเลิก และโน้ตเดิมยังอยู่", out(plain).json()["status"] == "voided"
       and db.get_trip(plain)["note"] == f"{db.NOT_USED}: ไม่ใช่งาน | เดิม", db.get_trip(plain)["note"])
 check("แถวที่อ่านไม่ได้เอาออกได้", out(unread).json()["status"] == "voided")
-check("❗ เลขจองซ้ำกับสัปดาห์อื่นไม่ถือว่าซ้ำ (ลูกค้า 2026-09-14)", out(elsewhere).json()["status"] == "voided")
+check("❗ เลขจองที่นับแล้วในสัปดาห์อื่นถือว่าซ้ำ (เฟียส 2026-12-14)", out(elsewhere).json()["status"] == "duplicate")
 
 check("❗ งานที่อนุมัติแล้วเอาออกไม่ได้", out(counted).status_code == 409 and status(counted) == "done")
 check("❗ แถวที่ยังอ่านไม่เสร็จเอาออกไม่ได้", out(reading).status_code == 409 and status(reading) == "pending")

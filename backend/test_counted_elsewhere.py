@@ -109,6 +109,27 @@ db.auto_approve_job(b)
 db.void_trips([first[7]], "คู่ผิด")
 check("ต้นฉบับถูกเอาออก: ใบที่พักไว้ในสัปดาห์อื่นกลับเข้าคิว", st(copy) == ("done", 0), st(copy))
 
+# --- a second copy of a parked repeat is put aside by hand: the first one stays parked -----------------
+# W51, 2026-12-22: the slip was in the week twice. The round parked one copy as counted in W47, and the
+# reader had tied the other to that copy. "ไม่ใช้งานนี้" looked for the counted trip in its own week only,
+# called the row no trip at all, and let the parked copies back into the queue: 21 rows from 50 presses.
+e = job("สมบัติ", W51)
+one, two = trip(e, 15), trip(e, 15)
+db.update_trip(two, {"duplicate_of": one})
+db.auto_approve_job(e)
+check("สำเนาแรกถูกพักว่านับแล้วในสัปดาห์อื่น สำเนาที่สองรอคน", (st(one), st(two)) == (("duplicate", 0), ("done", 0)),
+      (st(one), st(two)))
+db.set_not_used(two)
+check("กดไม่ใช้งานนี้กับสำเนาที่สอง: พักเป็นงานซ้ำ และสำเนาแรกไม่กลับเข้าคิว",
+      (st(one), st(two)) == (("duplicate", 0), ("duplicate", 0)), (st(one), st(two)))
+check("โน้ตบอกว่าซ้ำกับงานที่นับแล้ว", db.get_trip(first[15])["file_name"] in db.get_trip(two)["note"].split("|")[0],
+      db.get_trip(two)["note"])
+
+lone = trip(e, 16)
+db.set_not_used(lone)
+db.void_trips([first[16]], "คู่ผิด")
+check("งานที่นับแล้วถูกเอาออกทีหลัง: ใบที่คนกดไม่ใช้เพราะซ้ำกลับเข้าคิว งานไม่หาย", st(lone) == ("done", 0), st(lone))
+
 # --- what was approved before the rule: settle_doubles takes it out of an open week --------------------
 c = job("สมศรี", W51)
 late = [trip(c, n, approve=True) for n in (10, 11)]

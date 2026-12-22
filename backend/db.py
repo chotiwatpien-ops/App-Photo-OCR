@@ -1239,7 +1239,7 @@ def set_not_used(trip_id, reason="ไม่ใช่งาน"):
         if not r or r["committed"] or r["status"] not in ("done", "error"):
             return None
         week = _job_week(c, r["job_id"])
-        twin = None
+        twin, other_week = None, {}
         if r["duplicate_of"]:
             twin = c.execute(select(trips.c.file_name).where(trips.c.id == r["duplicate_of"],
                                                              trips.c.status == "done")).mappings().first()
@@ -1247,10 +1247,15 @@ def set_not_used(trip_id, reason="ไม่ใช่งาน"):
             twin = _approved_twin(c, r, week)
         if not twin and r["base_fare"] is not None:
             twin = same_trip.find_twin(dict(r), _approved_at_fares(c, week, [r["base_fare"]]))[0]
+        if not twin and r["booking_code"]:
+            # counted in another week (discard_counted_elsewhere): this row is one more copy of it, and
+            # points at the counted one so that voiding that row brings this one back
+            twin = counted_elsewhere(c, [dict(r)], week).get(trip_id, (None,))[0]
+            other_week = {"duplicate_of": twin["id"]} if twin else {}
         status = "duplicate" if twin else "voided"
         why = f"{NOT_USED}: ซ้ำกับ {twin['file_name']}" if twin else f"{NOT_USED}: {reason}"
         c.execute(update(trips).where(trips.c.id == trip_id)
-                  .values(status=status, note=f"{why} | {r['note']}" if r["note"] else why))
+                  .values(status=status, note=f"{why} | {r['note']}" if r["note"] else why, **other_week))
         # Only a row that is no trip at all frees what was held against it. A repeat leaves its
         # twin counting the trip, and releasing 'parked copies of its code' released the row
         # itself whenever the twin's code was read a letter differently: W48 lost four rows
