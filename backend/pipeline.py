@@ -471,6 +471,21 @@ def _repair_money(data):
 
     if net is not None and not base:
         derived = round(net - bonus - (data.get("turbo") or 0), 2)
+        # A slip whose income section is folded shut (W51, 2026-12-22: #64044 net 126) shows no base
+        # and no incentive, but its card 'ค่าบริการที่แกร็บได้รับ' prints รายได้จากรอบขับ = fare − Grab's
+        # cut (159 − 39 = 120). That printed figure is the base; what lies above it is the folded
+        # incentive, left for _fill_hidden_turbo. Figures that disagree beyond that leave it empty.
+        # When fare − cut is the net itself (W50: 169 − 44 = 125), it witnesses the net, not the
+        # base, and the base is still what the read incentives leave.
+        # Grab rounds each line by itself: 6 of W51's 98 print ฿1 more than fare − cut (#64070: 77 for
+        # 102 − 26), so the note asks the person who approves the row to compare.
+        pt, gc = _num(data.get("passenger_total")), _num(data.get("grab_commission"))
+        card = round(pt - gc, 2) if pt is not None and gc is not None else None
+        if card is not None and card > 0 and abs(card - derived) > 1 and abs(card - net) > 1:
+            if 0 < derived - card <= round(0.20 * card, 2):
+                data["base_fare"] = card
+                return f"ค่าโดยสารพื้นฐาน {card:g} จากการ์ดค่าบริการแกร็บ (ค่าโดยสาร − ค่าแกร็บ) — รูปพับหัวข้อรายได้ การ์ดอาจพิมพ์ต่างไป 1 บาท เทียบก่อนอนุมัติ"
+            return None
         if derived > 0:
             data["base_fare"] = derived
             return f"ค่าโดยสารพื้นฐาน {derived:g} คำนวณจาก net−bonus−turbo (รูปตัดบรรทัดนี้หาย)"
