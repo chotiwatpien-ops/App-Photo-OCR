@@ -50,7 +50,8 @@ ALBUM_INTO = {"2W Karnjana ทดสอบ": "2W Karnjana 1748 งาน"}
 # (Fiat 2026-11-25: Parichart = Parichat; Karnjana = Kachana = Kanchana)
 # Fiat 2026-12-16: Winnn, Wiinn and Winn are Win; VEE is Vee.
 ADMIN_AS = {"Parichart": "Parichat", "Parichartt": "Parichat", "Karnjana": "Kanchana", "Kachana": "Kanchana", "P.bear": "P'Bear",
-            "Winnn": "Win", "Wiinn": "Win", "Winn": "Win", "VEE": "Vee"}
+            "Winnn": "Win", "Wiinn": "Win", "Winn": "Win", "VEE": "Vee",
+            "Plam": "Palm", "Plamm": "Palm", "ปาล์ม": "Palm"}
 NO_ADMIN = "ไม่มีชื่อ Admin"                     # '4W Phase3 26Jobs 9Dec': a batch with no Admin named
 # The front of a name in one script: 'ParichartบูมSV' is Parichart's album for บูม, and 'P'Bear41'
 # keeps its apostrophe. A tier glued to the name ('TaeStd6') is not part of it.
