@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, PICTURE_NOT_RETURNED } from './api.js'
 import { useConfirm } from './Confirm.jsx'
+import { fmt, summarize, TH_MONTHS, weekLabel, when } from './dupSources.js'
+import DupSources from './DupSources.jsx'
 import Icon from './Icon.jsx'
 
 // งานซ้ำ — one week answered top to bottom (Fiat 2026-11-11: "ดูง่ายๆ และตรวจสอบง่าย"):
@@ -8,26 +10,21 @@ import Icon from './Icon.jsx'
 //   2. what a person still has to decide
 //   3. what the system already took out, by reason
 //   4. albums, to know which admin to tell
-// Counted within the week only: a slip delivered in an earlier week is work again (customer,
-// 2026-09-14). One request per week from the server's cache, no polling, and pictures load from
-// Drive in the viewer's browser first, so opening this tab adds next to nothing to the database.
+// Above them, each Admin's report and what its repeats repeat (DupSources). One pick, an Admin or an
+// album, holds for the whole tab.
+// A trip that any week already counts is a repeat (Fiat 2026-12-14). Two requests per week from the
+// server's cache, no polling, and pictures load from Drive in the viewer's browser first, so opening
+// this tab adds next to nothing to the database.
 
-const fmt = (n) => (n ?? 0).toLocaleString('th-TH')
-const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 const wk = (label) => (label || '').replace(/^\d{4}-W/, 'WK')
 const day = (iso) => { if (!iso) return ''; const d = new Date(`${iso}T00:00:00`); return `${d.getDate()} ${TH_MONTHS[d.getMonth()]}` }
-const when = (s) => {
-  if (!s) return ''
-  const d = new Date(String(s).replace(' ', 'T'))
-  if (Number.isNaN(d.getTime())) return s
-  return `${d.getDate()} ${TH_MONTHS[d.getMonth()]} ${d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}`
-}
 const baht = (n) => (n == null ? '' : `฿${fmt(n)}`)
 
 // every reason a repeat is taken out, said the way Ops says it, and whether anyone has to act
 const REASONS = {
   'ไฟล์เดิมส่งซ้ำ': { title: 'รูปเดียวกันทุกจุด อ่านแล้ว', why: 'ไฟล์เหมือนใบที่นับไปแล้วทุกไบต์' },
   'รหัสการจองซ้ำในสัปดาห์เดียวกัน': { title: 'เลขจองซ้ำในสัปดาห์นี้', why: 'สลิปคนละรูป แต่เป็นเที่ยวเดียวกัน (เลขจองตรงกัน)' },
+  'รหัสการจองซ้ำข้ามสัปดาห์': { title: 'เลขจองซ้ำกับสัปดาห์อื่น', why: 'สลิปคนละรูป แต่เป็นเที่ยวเดียวกับที่สัปดาห์อื่นนับไปแล้ว (เลขจองตรงกัน)' },
   'ครึ่งล่างของงานที่นับไปแล้ว': { title: 'ครึ่งล่างของเที่ยวที่นับแล้ว', why: 'ส่วนล่างของสลิปที่จับคู่ไปแล้ว' },
   'ข้อมูลตรงกัน แต่เลขจองไม่ตรงทุกตัว': { title: 'ข้อมูลตรงกัน เลขจองต่างเล็กน้อย', why: 'AI อ่านเลขจองเพี้ยนตรงที่ขึ้นบรรทัดใหม่ หรือเส้นทาง ระยะ ยอดตรงกันทุกอย่าง' },
 }
@@ -74,7 +71,11 @@ function PairCard({ p, children }) {
         <dt className="text-muted">ยอด</dt>
         <dd>{baht(p.net)} · ใบที่นับแล้ว {baht(p.twin_net)} {same && <span className="text-ok-ink">· ตรงกัน</span>}</dd>
         <dt className="text-muted">ไรเดอร์</dt><dd>{[p.rider, day(p.date)].filter(Boolean).join(' · ')}</dd>
-        <dt className="text-muted">อัลบั้ม</dt><dd className="break-words">{p.album}{p.twin_album && p.twin_album !== p.album ? ` (ใบที่นับอยู่ใน ${p.twin_album})` : ''}</dd>
+        <dt className="text-muted">อัลบั้ม</dt><dd className="break-words">{p.album}</dd>
+        <dt className="text-muted">ซ้ำกับ</dt>
+        <dd className="break-words">
+          {p.twin_week ? `${p.twin_album === p.album ? 'อัลบั้มเดียวกัน' : p.twin_album} · ${weekLabel(p.twin_week)}` : 'ระบบหาใบเดิมไม่เจอ'}
+        </dd>
       </dl>
       {children}
     </li>
@@ -157,21 +158,8 @@ const pictureKinds = (x) => [x.full && `เต็ม ${fmt(x.full)}`, x.half && 
   x.unknown && `ไม่ทราบชนิด ${fmt(x.unknown)}`].filter(Boolean).join(' · ')
 
 /** What each album sent and what came of it, to tell each Admin's group. */
-function AlbumReport({ week }) {
-  const [r, setR] = useState(null)
-  const [error, setError] = useState('')
-  const [admin, setAdmin] = useState('')
-
-  useEffect(() => {
-    let live = true
-    setR(null); setError(''); setAdmin('')
-    api.accountingAlbums(week).then((x) => { if (live) setR(x) }).catch((e) => { if (live) setError(e.message) })
-    return () => { live = false }
-  }, [week])
-
-  if (error) return <p className="text-sm text-danger-ink">โหลดรายงานรายอัลบั้มไม่ได้: {error}</p>
-  if (!r) return <p className="text-sm text-muted">กำลังโหลดรายงานรายอัลบั้ม…</p>
-
+function AlbumReport({ r, pick, onAdmin, onAlbum }) {
+  const { admin } = pick
   const shown = r.admins.filter((a) => !admin || a.admin === admin)
   const albums = shown.flatMap((a) => a.albums)
   const sum = (k) => albums.reduce((s, a) => s + a[k], 0)
@@ -196,9 +184,9 @@ function AlbumReport({ week }) {
         <span className="text-sm text-muted">ข้อมูล ณ {when(r.made_at)} น.</span>
       </div>
       <div role="group" aria-label="เลือก Admin" className="flex gap-2 overflow-x-auto">
-        <button onClick={() => setAdmin('')} aria-pressed={!admin} className={chip(!admin)}>ทุก Admin</button>
+        <button onClick={() => onAdmin('')} aria-pressed={!admin} className={chip(!admin)}>ทุก Admin</button>
         {r.admins.map((a) => (
-          <button key={a.admin} onClick={() => setAdmin(a.admin)} aria-pressed={admin === a.admin} className={chip(admin === a.admin)}>{a.admin}</button>
+          <button key={a.admin} onClick={() => onAdmin(a.admin)} aria-pressed={admin === a.admin} className={chip(admin === a.admin)}>{a.admin}</button>
         ))}
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-line-soft border border-line rounded-xl overflow-hidden">
@@ -213,6 +201,7 @@ function AlbumReport({ week }) {
         รอดำเนินการ คืองานที่ยังอยู่ในขั้นตอน (รออ่าน · รอคนตรวจ · อ่านแล้วรอลงไฟล์) ไม่ต้องทำอะไรเพิ่ม ·
         ติดปัญหารูป คือรูปที่เป็นงานไม่ได้เพราะตัวรูป ({halves} · อ่านไม่ได้) แจ้ง Admin ส่งเฉพาะรูปที่ขาด ไม่ต้องส่งทั้งอัลบั้ม
       </p>
+      <p className="text-sm text-ink-soft">กดชื่ออัลบั้มเพื่อดูว่างานซ้ำของอัลบั้มนั้นซ้ำกับงานไหน วีคไหน</p>
       {other > 0 && <p className="text-sm text-ink-soft">มีงานที่คนกดไม่ใช้หรือพักไว้ {fmt(other)} งาน จึงไม่อยู่ในช่องด้านบน</p>}
       <div className="bg-white border border-line rounded-xl overflow-x-auto">
         <table className="w-full text-sm tabular-nums">
@@ -234,9 +223,9 @@ function AlbumReport({ week }) {
               {g.albums.map((a) => {
                 const high = a.sent > 0 && a.dup / a.sent >= 0.1
                 return (
-                  <tr key={a.album} className="border-b border-line-soft">
+                  <tr key={a.album} className={`border-b border-line-soft ${a.album === pick.album ? 'bg-accent-bg' : ''}`}>
                     <td className="py-2.5 px-4 break-words">
-                      {a.album}
+                      <AlbumButton album={a.album} pick={pick} onAlbum={onAlbum} />
                       <span className="sm:hidden block text-xs text-muted">{fmt(a.pictures)} รูป · {pictureKinds(a)}</span>
                       {a.ops != null && a.ops !== a.sent &&<span className="block text-xs text-warn-ink">ชื่ออัลบั้มระบุ {fmt(a.ops)} งาน นับจากรูปได้ {fmt(a.sent)}</span>}
                       {a.problem > 0 && <span className="block text-xs text-danger-ink">ติดปัญหารูป {fmt(a.problem)} งาน · {problemWhy(a)}</span>}
@@ -263,6 +252,13 @@ function AlbumReport({ week }) {
         </table>
       </div>
     </section>
+  )
+}
+
+function AlbumButton({ album, pick, onAlbum }) {
+  return (
+    <button onClick={() => onAlbum(album)} aria-pressed={album === pick.album}
+      className="min-h-11 sm:min-h-0 text-left hover:underline break-words">{album}</button>
   )
 }
 
@@ -304,18 +300,63 @@ function Copies({ copies }) {
   )
 }
 
+const PAIRS = 20
+
+/** Twenty pairs at a time: W51 had 867, and asking for all 1,700 pictures at once made the browser
+ *  drop the report's own request ("เชื่อมต่อระบบไม่ได้"). */
+function Pairs({ pairs, busy, onKeep }) {
+  const [n, setN] = useState(PAIRS)
+  return (
+    <>
+      <ul className="grid gap-3 md:grid-cols-2">
+        {pairs.slice(0, n).map((p) => (
+          <PairCard key={p.trip_id} p={p}>
+            {p.restorable ? (
+              <button onClick={() => onKeep(p)} disabled={busy}
+                className="self-start min-h-10 px-3 rounded-lg border border-line hover:bg-ground text-sm disabled:opacity-50">
+                ไม่ใช่งานซ้ำ · เก็บไว้
+              </button>
+            ) : (
+              <p className="text-sm text-muted">เลขจองเดียวกับใบที่นับแล้ว ถ้าใบที่นับผิด ให้เอาใบนั้นออกจากงานก่อน</p>
+            )}
+          </PairCard>
+        ))}
+      </ul>
+      {n < pairs.length && (
+        <button onClick={() => setN((x) => x + PAIRS)} className="self-start min-h-11 sm:min-h-9 text-sm text-accent hover:underline">
+          ดูเพิ่มอีก {fmt(Math.min(PAIRS, pairs.length - n))} เที่ยว (จากทั้งหมด {fmt(pairs.length)})
+        </button>
+      )}
+    </>
+  )
+}
+
+const EVERYONE = { admin: '', album: '' }
+
 export default function DupAlbums({ onGo }) {
   const [week, setWeek] = useState('')
   const [d, setD] = useState(null)
   const [error, setError] = useState('')
-  const [album, setAlbum] = useState('')
+  const [pick, setPick] = useState(EVERYONE)   // the album decides, else the Admin
+  const [report, setReport] = useState(null)   // {week, r} or {week, error}
+  const summary = useRef(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState(null)   // {text, warn}
   const ask = useConfirm()
 
   const load = useCallback((w) => api.duplicateWeek(w).then((r) => { setD(r); setError('') })
     .catch((e) => setError(e.message)), [])
-  useEffect(() => { setAlbum(''); setNote(null); load(week) }, [week, load])
+  useEffect(() => { setPick(EVERYONE); setNote(null); load(week) }, [week, load])
+  useEffect(() => {
+    if (!d?.week) return undefined
+    let live = true
+    api.accountingAlbums(d.week).then((r) => { if (live) setReport({ week: d.week, r }) })
+      .catch((e) => { if (live) setReport({ week: d.week, error: e.message }) })
+    return () => { live = false }
+  }, [d])
+  useEffect(() => {
+    if (pick.album) summary.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [pick.album])
 
   const toQueue = () => {
     try { sessionStorage.setItem('queue.only', 'dup') } catch { /* private window: the queue opens on every row */ }
@@ -350,7 +391,12 @@ export default function DupAlbums({ onGo }) {
   if (!d) return <p className="text-sm text-muted">กำลังโหลด…</p>
   if (!d.week) return <p className="text-sm text-muted">ยังไม่มีสัปดาห์ให้ดู</p>
 
-  const mine = (x) => !album || x.album === album
+  const { admin, album } = pick
+  // pressing the picked album again lets it go; the report keeps showing the Admin it was on
+  const pickAlbum = (name, underAdmin) => setPick({ admin: underAdmin, album: name === album ? '' : name })
+  const rep = report?.week === d.week ? report : {}
+  const ofAdmin = new Set(d.albums.filter((a) => a.admin === admin).map((a) => a.album))
+  const mine = (x) => (album ? x.album === album : !admin || ofAdmin.has(x.album))
   const decide = d.decide.filter(mine)
   const removed = d.removed.filter(mine)
   const copies = d.copies.filter(mine)
@@ -363,7 +409,7 @@ export default function DupAlbums({ onGo }) {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm text-muted">งานซ้ำ · นับเฉพาะในสัปดาห์เดียวกัน · ข้อมูล ณ {d.as_of.slice(11)} น.</p>
+          <p className="text-sm text-muted">งานซ้ำ · เที่ยวที่สัปดาห์ไหนนับไปแล้ว ส่งมาอีกนับเป็นซ้ำ · ข้อมูล ณ {d.as_of.slice(11)} น.</p>
           <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight">{wk(d.label)}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -391,7 +437,13 @@ export default function DupAlbums({ onGo }) {
         </div>
       </div>
 
-      <AlbumReport week={d.week} />
+      {rep.error ? <p className="text-sm text-danger-ink">โหลดรายงานรายอัลบั้มไม่ได้: {rep.error}</p>
+        : !rep.r ? <p className="text-sm text-muted">กำลังโหลดรายงานรายอัลบั้ม…</p> : (
+          <>
+            <AlbumReport r={rep.r} pick={pick} onAdmin={(a) => setPick({ admin: a, album: '' })} onAlbum={(a) => pickAlbum(a, admin)} />
+            <DupSources ref={summary} s={summarize(rep.r, pick)} />
+          </>
+        )}
 
       <Verdict d={d} onQueue={toQueue} />
 
@@ -405,10 +457,10 @@ export default function DupAlbums({ onGo }) {
         ))}
       </div>
 
-      {album && (
+      {(album || admin) && (
         <p className="text-sm flex flex-wrap items-center gap-2">
-          <span className="bg-accent-bg rounded-full px-3 py-1">เฉพาะอัลบั้ม {album}</span>
-          <button onClick={() => setAlbum('')} className="min-h-9 text-accent hover:underline">ดูทุกอัลบั้ม</button>
+          <span className="bg-accent-bg rounded-full px-3 py-1">เฉพาะ{album ? `อัลบั้ม ${album}` : ` Admin ${admin}`}</span>
+          <button onClick={() => setPick(EVERYONE)} className="min-h-11 sm:min-h-9 text-accent hover:underline">ดูทุกอัลบั้ม</button>
         </p>
       )}
       {note && (note.warn
@@ -448,27 +500,14 @@ export default function DupAlbums({ onGo }) {
               <li key={kind} className="flex flex-col gap-2">
                 <p className="font-medium">{reason(kind).title} <span className="text-danger-ink">{fmt(ps.length)} เที่ยว</span>
                   <span className="block text-sm font-normal text-ink-soft">{reason(kind).why}</span></p>
-                <ul className="grid gap-3 md:grid-cols-2">
-                  {ps.map((p) => (
-                    <PairCard key={p.trip_id} p={p}>
-                      {p.restorable ? (
-                        <button onClick={() => keep(p)} disabled={busy}
-                          className="self-start min-h-10 px-3 rounded-lg border border-line hover:bg-ground text-sm disabled:opacity-50">
-                          ไม่ใช่งานซ้ำ · เก็บไว้
-                        </button>
-                      ) : (
-                        <p className="text-sm text-muted">เลขจองเดียวกับใบที่นับแล้ว ถ้าใบที่นับผิด ให้เอาใบนั้นออกจากงานก่อน</p>
-                      )}
-                    </PairCard>
-                  ))}
-                </ul>
+                <Pairs key={album || admin} pairs={ps} busy={busy} onKeep={keep} />
               </li>
             ))}
           </ul>
         )}
       </Section>
 
-      <Section title={`อัลบั้มสัปดาห์นี้ ${fmt(albums.length)} อัลบั้ม`} sub="ใช้แจ้งแอดมินว่าอัลบั้มไหนส่งงานซ้ำ กดชื่ออัลบั้มเพื่อดูเฉพาะอัลบั้มนั้น">
+      <Section title={`อัลบั้มสัปดาห์นี้ ${fmt(albums.length)} อัลบั้ม`} sub="ใช้แจ้งแอดมินว่าอัลบั้มไหนส่งงานซ้ำ กดชื่ออัลบั้มเพื่อดูเฉพาะอัลบั้มนั้น ช่องซ้ำที่นี่นับรูปไฟล์เดียวกันทีละรูป จึงอาจมากกว่ารายงานด้านบน">
         <div className="overflow-x-auto -mx-4 sm:mx-0">
           <table className="w-full text-sm tabular-nums">
             <thead>
@@ -484,7 +523,7 @@ export default function DupAlbums({ onGo }) {
               {albums.map((a) => (
                 <tr key={a.album} className={`border-b border-line-soft ${a.album === album ? 'bg-accent-bg' : ''}`}>
                   <td className="py-2 px-4 sm:px-2">
-                    <button onClick={() => setAlbum(a.album === album ? '' : a.album)} className="text-left hover:underline break-words">{a.album}</button>
+                    <AlbumButton album={a.album} pick={pick} onAlbum={(x) => pickAlbum(x, '')} />
                     <span className="block text-xs text-muted">{when(a.first)}{a.with ? ` · ซ้ำกับ ${a.with}` : ''}</span>
                     {a.elsewhere ? (
                       <span className="block text-xs text-muted">

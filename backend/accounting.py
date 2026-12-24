@@ -93,6 +93,11 @@ def _pictures(file_name, kind=None, status=None):
     return 1, 0
 
 
+def copy_trips(full, half):
+    """Exact copies in trips: a full picture is one, two halves are one, a lone half still counts one."""
+    return full + math.ceil(half / 2)
+
+
 COLS = [db.trips.c[k] for k in ("id", "job_id", "file_name", "status", "committed", "kind", "service_type",
                                  "booking_code", "base_fare", "net_earnings", "source_url", "source_album",
                                  "note")]
@@ -306,7 +311,8 @@ def build(d_from, d_to):
             v["bad"][why] += 1
             items.append({"album": a, "why": why, "file": r["file_name"], "code": r.get("booking_code"),
                           "amount": r.get("net_earnings"), "pictures": "เต็ม" if full else f"ครึ่ง {half}",
-                          "link": r.get("source_url"), "note": r.get("note")})
+                          "link": r.get("source_url"), "note": r.get("note"),
+                          "id": r["id"], "filed": r["date_from"]})
     for d in deleted:
         a = d["album"]
         v = acc[a]
@@ -318,7 +324,7 @@ def build(d_from, d_to):
         items.append({"album": a, "why": why, "file": d["file_name"], "code": d.get("booking_code"),
                       "amount": d.get("net_earnings"), "pictures": "เต็ม" if full else f"ครึ่ง {half}",
                       "link": d.get("source_url"),
-                      "note": f"ซ้ำกับ {d['twin']['file_name']}" if d["twin"] else ""})
+                      "note": f"ซ้ำกับ {d['twin']['file_name']}" if d["twin"] else "", "twin": d["twin"]})
     for cp in copies:
         a = canon((cp.get("album") or "").strip())
         kept = (cp.get("same_as") or "").split("/")[-1]
@@ -336,7 +342,7 @@ def build(d_from, d_to):
             acc[a]["unknown"] += 1
         acc[a]["bad_pictures"][COPY] += 1
         items.append({"album": a, "why": COPY, "file": cp.get("file_name"), "code": None, "amount": None,
-                      "pictures": kind, "note": f"ซ้ำกับ {cp.get('same_as')}",
+                      "pictures": kind, "note": f"ซ้ำกับ {cp.get('same_as')}", "same_as_album": cp.get("same_as_album"),
                       "link": f"https://drive.google.com/file/d/{cp['drive_id']}/view" if cp.get("drive_id") else None})
     for a, files in left.items():
         for f in files:
@@ -352,8 +358,7 @@ def build(d_from, d_to):
         bad = {k: v["bad"].get(k, 0) for k in BAD_TRIPS}
         lone = v["bad_pictures"].get(UNPAIRED, 0)
         final = used_here + v["used_later"]
-        # in trips: a full picture is one, two halves are one, a lone half is still one trip short
-        dup_copy = v["copy_full"] + math.ceil((v["copy_half"] + v["unknown"]) / 2)
+        dup_copy = copy_trips(v["copy_full"], v["copy_half"] + v["unknown"])
         dup_read = bad[REPEAT] + bad[DELETED_REPEAT]
         # Fiat 2026-11-25: work still moving through our steps apart from pictures that cannot become a trip
         other = bad[DELETED] + bad[VOIDED] + bad[SET_ASIDE]

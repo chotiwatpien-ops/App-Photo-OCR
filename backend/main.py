@@ -619,6 +619,7 @@ def _dup_pair(c):
             "album": c.get("ไรเดอร์ผู้ส่ง"), "rider": c.get("โฟลเดอร์ที่ระบบวาง"), "date": c.get("วันที่งาน"),
             "code": c.get("รหัสการจอง"), "net": c.get("ยอด"), "twin_net": c.get("ยอดของต้นฉบับ"),
             "url": c.get("ลิงก์รูป"), "twin_url": c.get("twin_url"), "twin_album": c.get("ของไรเดอร์"),
+            "twin_week": c.get("สัปดาห์ของต้นฉบับ"),
             "approved": c.get("committed") == 1,
             "restorable": c.get("restorable", True)}
 
@@ -630,6 +631,7 @@ def duplicate_week(week: str = ""):
     repeats the system already took out, and the exact copies dropped before reading."""
     from datetime import date, timedelta
 
+    import accounting
     import duplicate_report as dr
     from ingest import week_label
     weeks_ = _dup_weeks()
@@ -649,7 +651,7 @@ def duplicate_week(week: str = ""):
         "removed": [_dup_pair(c) for c in d["cases"]],
         "copies": [{"album": p.get("ไรเดอร์ผู้ส่ง"), "file": p.get("ไฟล์ที่ซ้ำ"), "same_as": p.get("ซ้ำกับไฟล์"),
                     "kind": p.get("ประเภทการซ้ำ"), "link": p.get("ลิงก์รูป")} for p in d["pre"]],
-        "albums": [dict(zip(DUP_ALBUM_KEYS, r)) for r in d["albums"]],
+        "albums": [{**dict(zip(DUP_ALBUM_KEYS, r)), "admin": accounting.admin_of(r[1])} for r in d["albums"]],
     }
 
 
@@ -757,17 +759,18 @@ def answer_key_check(body: dict):
 
 @app.get("/api/accounting/albums")
 def accounting_albums(week: str):
-    """Per album: sent, usable, repeated, still waiting. Kept with the week's cached view, so the
-    tab opening again does not query the database again."""
+    """Per album: sent, usable, repeated and what the repeats repeat (dup_sources), still waiting.
+    Kept with the week's cached view, so the tab opening again does not query the database again."""
     from datetime import date, timedelta
 
     import accounting
+    import dup_sources
     if week not in _dup_weeks():
         raise HTTPException(404, "ไม่พบสัปดาห์นี้")
     d = _dup_week(week)
     if "accounting" not in d:
-        d["accounting"] = accounting.album_report(
-            accounting.build(week, (date.fromisoformat(week) + timedelta(days=6)).isoformat()))
+        data = accounting.build(week, (date.fromisoformat(week) + timedelta(days=6)).isoformat())
+        d["accounting"] = dup_sources.add(accounting.album_report(data), data, d["cases"], d["pre"])
     return d["accounting"]
 
 

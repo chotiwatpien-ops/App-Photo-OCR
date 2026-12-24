@@ -28,7 +28,8 @@ export async function embeddedFonts() {
   return css
 }
 
-/** The clone of `el` with every element's computed style written inline, skipped parts removed. */
+/** The clone of `el` with every element's computed style written inline, skipped parts removed.
+ *  The styles hold fixed sizes, so `unfold` has hidden those parts first: no empty space stays. */
 function styledClone(el) {
   const copy = el.cloneNode(true)
   const from = [el, ...el.querySelectorAll('*')]
@@ -42,9 +43,14 @@ function styledClone(el) {
   return copy
 }
 
-/** Lay `el` out at its full width while it is copied: nothing scrolls sideways, nothing is cut. */
+/** Lay `el` out at its full width while it is copied, without the skipped parts: nothing scrolls
+ *  sideways, nothing is cut. */
 function unfold(el) {
   const saved = [[el, el.style.cssText]]
+  for (const n of el.querySelectorAll(SKIP)) {
+    saved.push([n, n.style.cssText])
+    n.style.display = 'none'
+  }
   for (const n of el.querySelectorAll('*')) {
     if (/(auto|scroll|hidden)/.test(getComputedStyle(n).overflowX)) {
       saved.push([n, n.style.cssText])
@@ -52,7 +58,7 @@ function unfold(el) {
     }
   }
   el.style.width = `${Math.max(el.scrollWidth, el.offsetWidth)}px`
-  return () => saved.forEach(([n, css]) => { n.style.cssText = css })
+  return () => saved.reverse().forEach(([n, css]) => { n.style.cssText = css })
 }
 
 export async function pictureOf(el, { scale = 2, pad = 24 } = {}) {

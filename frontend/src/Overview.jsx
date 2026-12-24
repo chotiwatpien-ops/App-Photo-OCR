@@ -385,7 +385,7 @@ export default function Overview({ onGo }) {
           </div>
           <p className="text-sm text-muted mb-1">
             {all === undefined ? 'กำลังโหลดอัลบั้ม…' : all === null ? 'โหลดรายการอัลบั้มไม่ได้'
-              : all.length ? `${fmt(all.length)} อัลบั้มในสัปดาห์นี้ · ซ้ำ ${fmt(nDup)}` : 'ยังไม่มีอัลบั้มในสัปดาห์นี้'} · นับซ้ำเฉพาะในสัปดาห์เดียวกัน
+              : all.length ? `${fmt(all.length)} อัลบั้มในสัปดาห์นี้ · ซ้ำ ${fmt(nDup)}` : 'ยังไม่มีอัลบั้มในสัปดาห์นี้'}
           </p>
           <ul className="min-h-[19rem]">
             {latest.map((a) => {
