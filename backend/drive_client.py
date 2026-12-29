@@ -19,6 +19,9 @@ EXT_MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+PARENTS_PER_QUERY = 40      # what fits one Drive query: 40 ids are about 2,000 characters
+
+
 def _quoted(name: str) -> str:
     """A name as a Drive query string literal. Album names are typed by admins and can hold an
     apostrophe: unescaped, it ends the literal and Drive answers 400, which stopped the pool step
@@ -95,6 +98,22 @@ class DriveClient:
         rows = self._list(f"'{parent_id}' in parents and trashed=false", "id, name, mimeType, webViewLink")
         return [{"id": r["id"], "name": r["name"], "mime": r["mimeType"], "url": r.get("webViewLink")}
                 for r in rows if r["mimeType"] in IMAGE_MIMES]
+
+    def _in_many(self, parent_ids, which, fields):
+        """One listing over many folders: a whole week in about ten calls instead of one per rider."""
+        out = []
+        for i in range(0, len(parent_ids), PARENTS_PER_QUERY):
+            any_of = " or ".join(f"'{p}' in parents" for p in parent_ids[i:i + PARENTS_PER_QUERY])
+            out += self._list(f"({any_of}) and {which} and trashed=false", f"{fields}, parents")
+        return out
+
+    def folders_in(self, parent_ids):
+        rows = self._in_many(parent_ids, "mimeType='application/vnd.google-apps.folder'", "id, name")
+        return [{"id": r["id"], "name": r["name"], "parent": r["parents"][0]} for r in rows]
+
+    def images_in(self, parent_ids):
+        return [{"id": r["id"], "parent": r["parents"][0]}
+                for r in self._in_many(parent_ids, "mimeType contains 'image/'", "id")]
 
     def _retry(self, fn, tries=3):
         """Transient Drive faults (timeouts, half-reads, 502s) killed 32 files in one stormy
@@ -260,6 +279,12 @@ class LocalDrive:
         p = Path(parent_id)
         return [{"id": str(f), "name": f.name, "mime": EXT_MIME[f.suffix.lower()], "url": f.as_uri()}
                 for f in sorted(p.iterdir()) if f.is_file() and f.suffix.lower() in EXT_MIME]
+
+    def folders_in(self, parent_ids):
+        return [{"id": f["id"], "name": f["name"], "parent": p} for p in parent_ids for f in self.list_folders(p)]
+
+    def images_in(self, parent_ids):
+        return [{"id": f["id"], "parent": p} for p in parent_ids for f in self.list_images(p)]
 
     def download(self, file_id) -> bytes:
         return Path(file_id).read_bytes()

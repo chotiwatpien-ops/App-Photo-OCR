@@ -11,8 +11,9 @@ One pass per round over the open weeks, oldest first, each week in the same orde
 
 Next week is settled right after, so what it cannot take moves on again. The way back is
 move_staged.fill_earlier, which runs before this and takes work back into a week that fell short.
+Last, pictures that a move cut short left behind go to their rows (picture_home).
 
-Until 2026-12-29 the last two ran only when somebody closed the week: W51 showed 187 Saver Bike
+Until 2026-12-29 staged and approved ran only when somebody closed the week: W51 showed 187 Saver Bike
 trips over target for days (Fiat: "อยากให้สุดที่ 1470 แบบชัวร์ๆ ... ไม่ให้ค้างไว้แบบนี้")."""
 from collections import Counter
 
@@ -22,6 +23,7 @@ import db
 import file_after_read as far
 import free_dup_seats
 import move_staged
+import picture_home
 import rider_quota
 
 MAX_PASSES = 5        # filing again only follows a pass that filed something; this bounds a surprise
@@ -106,4 +108,8 @@ def settle(drive, inbox_id, approve, target=None, log=print):
             log(f"  ✗ จัดงานของสัปดาห์ {week[0]} ไม่สำเร็จ: {str(e)[:150]}")
             out["issues"].append((f"settle:{week[0]}", "process",
                                   f"จัดงานของสัปดาห์ {week[0]} ให้พอดีเป้าไม่สำเร็จ: {str(e)[:200]}"))
+    try:
+        out["issues"] += picture_home.bring_home(drive, inbox_id, log=log)
+    except Exception as e:  # noqa: BLE001 — the trips are placed; their pictures wait for the next round
+        log(f"  ⚠ ตรวจว่ารูปอยู่กับงานไม่สำเร็จ: {str(e)[:120]}")
     return out

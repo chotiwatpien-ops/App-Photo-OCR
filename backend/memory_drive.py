@@ -29,6 +29,12 @@ class MemoryDrive:
         return [{"id": i, "name": n, "mime": "image/jpeg", "url": None}
                 for i, (p, n, _b) in self.files.items() if p == parent]
 
+    def folders_in(self, parents):
+        return [{"id": i, "name": n, "parent": p} for i, (p, n) in self.folders.items() if p in parents]
+
+    def images_in(self, parents):
+        return [{"id": i, "parent": p} for i, (p, _n, _b) in self.files.items() if p in parents]
+
     def upload_file(self, parent, name, data, _mime):
         """A second file of the same name takes the first one's place, as DriveClient's does."""
         i = next((f for f, (p, n, _b) in self.files.items() if (p, n) == (parent, name)), None) or self._id()
