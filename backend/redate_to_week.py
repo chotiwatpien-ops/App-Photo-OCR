@@ -53,13 +53,16 @@ def out_of_week_rows(d_from, d_to):
     return out, jobs
 
 
+def dated_note(row, new, d_from, d_to):
+    note = f"วันที่บนสลิป {row.get('trip_date')} → ลงเป็น {new} ให้อยู่ในสัปดาห์ {d_from}..{d_to} ที่แถวถูกยกมา"
+    return f"{note} | {row['note']}" if row.get("note") else note
+
+
 def apply(plan, d_from, d_to, log=print):
     """Write the new dates; the slip's own day goes into the note."""
     n = 0
     for r, new in plan:
-        note = f"วันที่บนสลิป {r.get('trip_date')} → ลงเป็น {new} ให้อยู่ในสัปดาห์ {d_from}..{d_to} ที่แถวถูกยกมา"
-        db.update_trip(r["id"], {"trip_date": new,
-                                 "note": f"{note} | {r['note']}" if r.get("note") else note})
+        db.update_trip(r["id"], {"trip_date": new, "note": dated_note(r, new, d_from, d_to)})
         n += 1
         if n % 100 == 0:
             log(f"    ลงวันที่ใหม่แล้ว {n}/{len(plan)} แถว")

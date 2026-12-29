@@ -297,7 +297,10 @@ def build(d_from, d_to):
         st = r["status"]
         if st == "merged":
             continue                                          # a lower half joined to its top
-        if st == "done" and r["committed"] == 1:
+        filing = st == "done" and r.get("driver_name") == db.HOLDING_RIDER   # no rider yet: in no week's file
+        if filing:
+            v["waiting"][FILING] += 1
+        elif st == "done" and r["committed"] == 1:
             if r["date_from"] <= d_to:
                 v["used_here"][car_is_standard((r.get("service_type") or "").strip()) or "ไม่รู้ประเภท"] += 1
             else:
@@ -305,7 +308,7 @@ def build(d_from, d_to):
         elif st == "pending":
             v["waiting"][READING] += 1
         elif st == "done":
-            v["waiting"][FILING if r.get("driver_name") == db.HOLDING_RIDER else REVIEW] += 1
+            v["waiting"][REVIEW] += 1
         else:
             why = UNUSABLE.get(st, st)
             v["bad"][why] += 1

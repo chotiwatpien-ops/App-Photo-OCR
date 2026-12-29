@@ -825,18 +825,23 @@ def already_ingested(drive_ids):
                                         .where(ingested_files.c.drive_id.in_(ids))).all()}
 
 
-def move_trips_to_job(trip_ids, job_id) -> int:
+def move_trips_to_job(trip_ids, job_id, fields=None) -> int:
     """Hand these trips to another rider without touching what they say.
 
     The fare, the distance, the two places and the picture were all read correctly; the only
     thing wrong is whose week they were counted in. Re-reading them would cost a Gemini call
     each and could come back with different numbers, so the row is left exactly as it is and
     only its owner changes. The ingested_files note moves with it, or the next round would
-    report the picture against a job that no longer holds it."""
+    report the picture against a job that no longer holds it.
+
+    `fields` (as set_trip_fields takes) is what the new week writes on the rows, in the same
+    transaction: a round that died between the two left rows in next week dated in this one."""
     ids = [int(i) for i in trip_ids]
     if not ids:
         return 0
     with engine.begin() as c:
+        if fields:
+            _write_trip_fields(c, fields)
         n = c.execute(update(trips).where(trips.c.id.in_(ids)).values(job_id=job_id)).rowcount
         c.execute(update(ingested_files).where(ingested_files.c.trip_id.in_(ids))
                   .values(job_id=job_id))
@@ -2073,14 +2078,17 @@ def set_notes(notes: dict) -> None:
 
 def set_trip_fields(values: dict) -> None:
     """{trip_id: {field: value}}, the same fields on every row, in one transaction."""
-    if not values:
-        return
+    if values:
+        with engine.begin() as c:
+            _write_trip_fields(c, values)
+
+
+def _write_trip_fields(c, values):
     from sqlalchemy import bindparam
     keys = sorted(set(TRIP_EDITABLE + _SYSTEM_FIELDS) & set(next(iter(values.values()))))
-    with engine.begin() as c:
-        c.execute(update(trips).where(trips.c.id == bindparam("tid"))
-                  .values({k: bindparam(f"v_{k}") for k in keys}),
-                  [{"tid": int(i), **{f"v_{k}": f[k] for k in keys}} for i, f in values.items()])
+    c.execute(update(trips).where(trips.c.id == bindparam("tid"))
+              .values({k: bindparam(f"v_{k}") for k in keys}),
+              [{"tid": int(i), **{f"v_{k}": f[k] for k in keys}} for i, f in values.items()])
 
 
 def update_trip(trip_id, fields: dict):

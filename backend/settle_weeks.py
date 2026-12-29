@@ -62,6 +62,8 @@ def settle(drive, inbox_id, approve, target=None, log=print):
     todo = sorted(w for w in db.jobs_by_week() if w[0] and w[1] and _open(w, closed))
     while todo:
         week = todo.pop(0)
+        if not _open(week, set(db.closed_weeks())):     # somebody closed it since the round began
+            continue
         try:
             jobs, reasons = _file(drive, week, approve, log, target)
             out["jobs"] |= jobs
@@ -74,20 +76,23 @@ def settle(drive, inbox_id, approve, target=None, log=print):
             excess = {g: rows for g, rows in carry_excess.excess_rows(*week, target)[0].items() if rows}
             if not staged and not excess:
                 continue
-            if not _open(after, closed):
+            now_closed = set(db.closed_weeks())
+            if not _open(week, now_closed):
+                continue
+            if not _open(after, now_closed):
                 raise RuntimeError(f"สัปดาห์ {after[0]} ปิดแล้ว ส่วนเกินไม่มีที่ไป")
+            out["weeks"] |= {week, after}         # before moving: a move that fails halfway changed both
+            if after not in todo:
+                todo = sorted([*todo, after])
             if staged:
                 move_staged.apply(drive, inbox_id, *week, staged, log=log)
                 log(f"➡ {week[0]}: งานที่อ่านแล้วแต่กลุ่มเต็ม {len(staged)} แถว ไปรอในสัปดาห์ {after[0]}")
             if excess:
                 done, _folders = carry_excess.carry(drive, inbox_id, *week, excess, log=log)
                 log(f"➡ {week[0]}: งานที่อนุมัติแล้วเกินเป้า {done['ย้ายแถว']} แถว ยกไปสัปดาห์ {after[0]}")
-            out["weeks"] |= {week, after}
             full = [why for why in reasons if "ครบเป้าแล้ว" in why]
             for why in full:                      # those rows have just moved on
                 del reasons[why]
-            if after not in todo:
-                todo = sorted([*todo, after])
         except Exception as e:  # noqa: BLE001 — one week's trouble must not take the round down
             log(f"  ✗ จัดงานของสัปดาห์ {week[0]} ไม่สำเร็จ: {str(e)[:150]}")
             out["issues"].append((f"settle:{week[0]}", "process",

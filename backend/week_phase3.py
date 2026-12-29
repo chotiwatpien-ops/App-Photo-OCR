@@ -25,12 +25,15 @@ from ingest import week_label
 
 
 def week_rows(d_from, d_to):
+    """The week's approved trips. One brought back from a later week waits, still approved, in
+    '(รออ่าน)' until it has a rider: the customer's file never names that as one."""
     t, j = db.trips.c, db.jobs.c
     with db.engine.begin() as c:
         return [dict(r) for r in c.execute(
             select(*db.TRIP_COLS, j.driver_name, j.category)
             .select_from(db.trips.join(db.jobs, j.id == t.job_id))
-            .where(j.date_from == d_from, j.date_to == d_to, t.status == "done", t.committed == 1)
+            .where(j.date_from == d_from, j.date_to == d_to, t.status == "done", t.committed == 1,
+                   j.driver_name.is_distinct_from(db.HOLDING_RIDER))
             .order_by(t.trip_date, j.driver_name, t.trip_time, t.id)).mappings().all()]
 
 

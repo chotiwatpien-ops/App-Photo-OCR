@@ -180,8 +180,11 @@ class Weeks:
 
 def apply(drive, wk, d_from, d_to, excess, log=print):
     n_from, n_to = next_week(d_from, d_to)
-    done = Counter()
-    moved = []
+    done, failed = Counter(), []
+    rows_all = [r for items in excess.values() for r, _j in items]
+    # the carried rows take dates inside the week they now belong to, spread in driven order
+    new_day = {r["id"]: day for r, day in redate_to_week.spread(rows_all, n_from, n_to)}
+    pics = db.drive_ids_for_trips(list(new_day))
     for group, items in excess.items():
         by_rider = defaultdict(list)
         for r, j in items:
@@ -196,9 +199,13 @@ def apply(drive, wk, d_from, d_to, excess, log=print):
                 log(f"  + job #{jid} {name} · {group} · {n_from}..{n_to}" + (" (เปิดโฟลเดอร์ใหม่)" if made else ""))
             for r, j in rows:
                 src = j.get("drive_folder_id")
-                pic = wk.find_in(src, r["file_name"]) if src else None
+                pic = pics.get(r["id"]) or (wk.find_in(src, r["file_name"]) if src else None)
                 if pic:
-                    drive.move_file(pic, fid)
+                    try:
+                        drive.move_file(pic, fid)
+                    except Exception as e:  # noqa: BLE001 — the row stays with its picture; the rest go on
+                        failed.append(f"#{r['id']}: {str(e)[:80]}")
+                        continue
                     done["ย้ายรูปรวมร่าง"] += 1
                 else:
                     done["หารูปรวมร่างในโฟลเดอร์เดิมไม่เจอ"] += 1
@@ -210,18 +217,18 @@ def apply(drive, wk, d_from, d_to, excess, log=print):
                         done["เก็บรูปลูกค้าเดิมออก"] += 1
                     else:
                         done["หารูปลูกค้าเดิมไม่เจอ"] += 1
-                db.move_trips_to_job([r["id"]], jid)
                 note = f"ยกไปสัปดาห์ {n_from}..{n_to} เพราะ {group} เกินเป้า (เดิม job #{j['id']})"
-                db.update_trip(r["id"], {"customer_image": None,
-                                         "note": f"{note} | {r['note']}" if r.get("note") else note})
                 r["note"] = f"{note} | {r['note']}" if r.get("note") else note
-                moved.append(r)
+                day = new_day[r["id"]]
+                db.move_trips_to_job([r["id"]], jid, {r["id"]: {
+                    "customer_image": None, "trip_date": day,
+                    "note": redate_to_week.dated_note(r, day, n_from, n_to)}})
                 done["ย้ายแถว"] += 1
                 if done["ย้ายแถว"] % 50 == 0:
                     log(f"    ย้ายแล้ว {done['ย้ายแถว']} แถว")
-    # the carried rows take dates inside the week they now belong to, spread in driven order
-    done["ลงวันที่ในสัปดาห์หน้า"] = redate_to_week.apply(redate_to_week.spread(moved, n_from, n_to),
-                                                       n_from, n_to, log=log)
+    if failed:
+        raise RuntimeError(f"ยกไปแล้ว {done['ย้ายแถว']} แถว · Drive ไม่ยอมย้ายรูป {len(failed)} แถว จึงยังอยู่ที่เดิม: "
+                           + " · ".join(failed[:3]))
     return done
 
 

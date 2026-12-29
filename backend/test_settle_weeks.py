@@ -24,6 +24,7 @@ import config                                                     # noqa: E402
 import db                                                         # noqa: E402
 import file_after_read as far                                     # noqa: E402
 import free_dup_seats                                             # noqa: E402
+from memory_drive import MemoryDrive                              # noqa: E402
 import move_staged                                                # noqa: E402
 import overview                                                   # noqa: E402
 import settle_weeks                                               # noqa: E402
@@ -42,40 +43,6 @@ def check(name, cond, got=None):
 T = config.WEEKLY_TARGET_PER_GROUP
 W51, W52, W53 = ("2026-12-14", "2026-12-20"), ("2026-12-21", "2026-12-27"), ("2026-12-28", "2027-01-03")
 FOLDER = {W51: "Week 14-20 Dec", W52: "Week 21-27 Dec", W53: "Week 28 Dec-3 Jan"}
-
-
-class MemoryDrive:
-    """Folders and pictures in memory. A picture keeps its id when it moves, as on Google Drive
-    (LocalDrive's ids are paths, so a second move would look for it where it used to be)."""
-
-    def __init__(self):
-        self.folders, self.files, self.n = {}, {}, 0
-
-    def _id(self):
-        self.n += 1
-        return f"id{self.n}"
-
-    def list_folders(self, parent):
-        return [{"id": i, "name": n} for i, (p, n) in self.folders.items() if p == parent]
-
-    def ensure_folder(self, parent, name):
-        found = next((i for i, v in self.folders.items() if v == (parent, name)), None)
-        if found is None:
-            found = self._id()
-            self.folders[found] = (parent, name)
-        return found
-
-    def list_images(self, parent):
-        return [{"id": i, "name": n} for i, (p, n) in self.files.items() if p == parent]
-
-    def file_meta(self, fid):
-        return {"parents": [(self.folders.get(fid) or self.files[fid])[0]]}
-
-    def move_file(self, fid, dest):
-        assert dest in self.folders
-        self.files[fid] = (dest, self.files[fid][1])
-
-
 drive = MemoryDrive()
 inbox = "inbox"
 week_dir = {w: drive.ensure_folder(inbox, name) for w, name in FOLDER.items()}
@@ -95,7 +62,7 @@ def add_many(job, folder, svc, n, day, status="done", committed=0, codes=None, *
         for i in range(n):
             serial += 1
             name, pic = f"t{serial}.jpg", drive._id()
-            drive.files[pic] = (folder, name)
+            drive.files[pic] = (folder, name, b"")
             code = codes[i] if codes else "A-" + hashlib.sha1(name.encode()).hexdigest()[:14].upper()
             ids.append(c.execute(insert(db.trips).values(
                 job_id=job, file_name=name, status=status, committed=committed, service_type=svc,
@@ -131,6 +98,13 @@ add_many(hold[W51], hold_dir[W51], "Saver Bike", 185, "2026-12-18")
 # four of the waiting ones repeat a trip the week already counts: found only when they are approved
 add_many(hold[W51], hold_dir[W51], "Standard Bike", 4, "2026-12-14", codes=std_codes)
 add_many(hold[W51], hold_dir[W51], "Standard Bike", 566, "2026-12-15")
+
+# next week already holds work of the short group: it must stay there, W51 has enough waiting
+own52 = []
+for i, n in enumerate(NAMES[:6]):
+    folder = drive.ensure_folder(drive.ensure_folder(week_dir[W52], "2 W Standard"), f"{n} Win")
+    job = db.create_job(f"{n} Win", "Trips", *W52, category="2 W Standard", drive_folder_id=folder)
+    own52 += add_many(job, folder, "Standard Bike", 18, "2026-12-22", committed=1)
 
 
 def rows():
@@ -177,15 +151,16 @@ check("ไม่มีข้อผิดพลาด", not res["issues"], res["i
 check("❗ วีค 51 ทุกกลุ่มหยุดที่ 1,470 พอดี", have51 == {"2 W Saver": T, "2 W Standard": T}, have51)
 check("❗ ไม่มีงานค้างในกองพักของวีค 51", wait51 == 0, wait51)
 check("❗ ส่วนเกินไปอยู่วีค 52 ครบ: Saver 187 · Standard 52 (งานซ้ำ 4 ถูกคัดออก แล้วเติมด้วยงานถัดไป)",
-      have52 == {"2 W Saver": 187, "2 W Standard": 52} and wait52 == 0, (have52, wait52))
+      have52 == {"2 W Saver": 187, "2 W Standard": 108 + 52} and wait52 == 0, (have52, wait52))
 after = rows()
+check("❗ งาน 108 งานที่อยู่วีค 52 อยู่แล้วไม่ถูกดึงไปมา", all(after[i] == before[i] for i in own52))
 check("❗ จำนวนงานรวมเท่าเดิม ไม่มีแถวหาย", after.keys() == before.keys())
 check("ค่าที่อ่านมาไม่เปลี่ยน", all(after[i][f] == before[i][f] for i in before for f in
                                 ("booking_code", "base_fare", "net_earnings", "service_type", "file_name")))
 live = Counter(r["booking_code"] for r in after.values() if r["committed"] and r["status"] == "done")
 check("❗ ไม่มีงานไหนถูกนับซ้ำ", max(live.values()) == 1)
 check("วันที่ของทุกงานอยู่ในวีคของตัวเอง", all(r["date_from"] <= r["trip_date"] <= r["date_to"] for r in after.values()))
-in_folder = set(drive.files.values())
+in_folder = {(p, n) for p, n, _b in drive.files.values()}
 misplaced = [r["file_name"] for r in after.values()
              if (r["drive_folder_id"], r["file_name"]) not in in_folder]
 check("❗ รูปอยู่ในโฟลเดอร์เดียวกับงาน", not misplaced, misplaced[:5])
@@ -220,7 +195,7 @@ with db.engine.begin() as c:
     c.execute(update(db.trips).where(db.trips.c.id.in_(gone)).values(status="voided", committed=0))
 round_()
 check("❗ วีค 51 ขาดทีหลัง 3 งาน: ดึงจากวีค 52 กลับมาเติมจนครบ",
-      counts(W51) == ({"2 W Saver": T, "2 W Standard": T}, 0) and counts(W52)[0]["2 W Standard"] == 49,
+      counts(W51) == ({"2 W Saver": T, "2 W Standard": T}, 0) and counts(W52)[0]["2 W Standard"] == 108 + 49,
       (counts(W51), counts(W52)))
 
 # --- a closed week is never touched --------------------------------------------------------------

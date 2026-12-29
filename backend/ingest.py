@@ -1367,7 +1367,7 @@ def _run(drive, inbox_id, exports_id, run_id, dry_run=False, limit=None, only=No
             log(f"🧾 ใบตรวจ {wf}: {bits}")
             for svc, over in sorted(card["over"].items()):
                 why = (f"{svc} ของสัปดาห์ {wf} เกินเป้า {config.WEEKLY_TARGET_PER_GROUP} อยู่ {over} งาน และรอบนี้ยก"
-                       f"ไปสัปดาห์หน้าไม่ได้ (สัปดาห์หน้าปิดแล้ว หรือนับงานเดียวกันไว้แล้ว)")
+                       f"ไปสัปดาห์หน้าไม่ได้ (สัปดาห์หน้าปิดแล้ว นับงานเดียวกันไว้แล้ว หรือ Drive ไม่ยอมย้ายรูป)")
                 issues.append((f"target:{wf}:{svc}", "folder", why))
                 log(f"  ⚠ {why}")
             if card["staged"]:

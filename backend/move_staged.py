@@ -64,6 +64,21 @@ def plan(d_from, d_to, target=None):
     return keep, move, room, unknown
 
 
+def _make_week(drive, inbox_id, d_from, d_to):
+    """The folder of a week nobody opened yet, named after the week before it, as carry_excess does:
+    the round makes next week's folders from Friday on, and a group can fill before that."""
+    import ingest
+    from carry_excess import next_week_folder
+    p_from, p_to = (date.fromisoformat(d) - timedelta(days=7) for d in (d_from, d_to))
+    before = next((f["name"] for f in drive.list_folders(inbox_id)
+                   if f["name"].strip().lower().startswith("week")
+                   and (rng := ingest.parse_range(f["name"])) and rng[0] == p_from), None)
+    if before is None:
+        raise RuntimeError(f"ไม่พบโฟลเดอร์สัปดาห์ที่เริ่ม {d_from} ใน Inbox")
+    name = next_week_folder(before, p_from.isoformat(), p_to.isoformat())
+    return {"id": drive.ensure_folder(inbox_id, name), "name": name}
+
+
 def waiting_room(drive, inbox_id, d_from, d_to):
     """(week folder, its _พร้อมอ่าน folder id, its '(รออ่าน)' job id) — folder and job made if absent."""
     import excel_writer
@@ -72,7 +87,7 @@ def waiting_room(drive, inbox_id, d_from, d_to):
                  if f["name"].strip().lower().startswith("week")
                  and (rng := ingest.parse_range(f["name"])) and rng[0].isoformat() == d_from), None)
     if week is None:
-        raise RuntimeError(f"ไม่พบโฟลเดอร์สัปดาห์ที่เริ่ม {d_from} ใน Inbox")
+        week = _make_week(drive, inbox_id, d_from, d_to)
     hold = drive.ensure_folder(week["id"], far.HOLDING_DIR)
     jid = (db.find_job_by_folder(hold, d_from)
            or db.find_job(far.HOLDING_RIDER, d_from, d_to)
@@ -99,13 +114,12 @@ def apply(drive, inbox_id, d_from, d_to, move, log=print):
             return f"ย้ายรูปไม่สำเร็จ: {str(e)[:40]}"
     with ThreadPoolExecutor(max_workers=max(1, config.DRIVE_PARALLEL)) as ex:
         done.update(ex.map(move_picture, rows))
-    db.move_trips_to_job([r["id"] for r in rows], jid)
     fields = {}
     for r, new in redate_to_week.spread(rows, n_from, n_to):
         note = (f"ย้ายจากกองพัก {d_from}..{d_to} ไป {n_from}..{n_to} เพราะกลุ่มเต็ม · "
                 f"วันที่บนสลิป {r.get('trip_date')} → ลงเป็น {new}")
         fields[r["id"]] = {"trip_date": new, "note": f"{note} | {r['note']}" if r.get("note") else note}
-    db.set_trip_fields(fields)
+    db.move_trips_to_job(list(fields), jid, fields)
     done["ย้ายแถว"] += len(fields)
     log(f"  → job #{jid} {far.HOLDING_RIDER} · {n_from}..{n_to} ({week['name']}/{far.HOLDING_DIR})")
     return done, jid
@@ -186,14 +200,13 @@ def bring_back(drive, inbox_id, d_from, d_to, rows, log=print,
         return m[2]
     with ThreadPoolExecutor(max_workers=max(1, config.DRIVE_PARALLEL)) as ex:
         done.update(ex.map(move, moves))
-    db.move_trips_to_job([r["id"] for r in rows], jid)
     fields = {}
     for r, new in redate_to_week.spread(rows, d_from, d_to):
         note = (f"ดึงกลับจาก {r['driver_name']} {r['date_from']}..{r['date_to']} มา {d_from}..{d_to} "
                 f"{why} · วันที่ {r.get('trip_date')} → {new}")
         fields[r["id"]] = {"trip_date": new, "customer_image": None,
                            "note": f"{note} | {r['note']}" if r.get("note") else note}
-    db.set_trip_fields(fields)
+    db.move_trips_to_job(list(fields), jid, fields)
     done["ดึงแถวกลับ"] += len(fields)
     log(f"  → job #{jid} {far.HOLDING_RIDER} · {d_from}..{d_to}")
     return done, jid
