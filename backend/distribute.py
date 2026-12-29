@@ -72,7 +72,7 @@ class Allocator:
     working', or 'this week is 70% Win' — can be answered from inside a single group."""
 
     def __init__(self, drive, week_id, pool, per_rider=None, seed=None, log=print, styles=None,
-                 quota=None, first=None, not_counted=()):
+                 quota=None, first=None, not_counted=(), held=None):
         self.drive, self.week_id, self.log = drive, week_id, log
         self.per_rider = per_rider or config.EXPECTED_TRIPS_PER_WEEK
         # {group or wheel: trips a rider may hold this week when the trip being placed is of
@@ -88,6 +88,9 @@ class Allocator:
         self.first = set(first or ())
         # Drive ids of pictures on nobody's bill (free_dup_seats.dead_pictures): they take no seat
         self.not_counted = set(not_counted)
+        # {rider name: trips the database holds for them this week}. A trip whose picture is not in
+        # the folder still takes a seat, so whichever count is higher is the rider's.
+        self.held = dict(held or {})
         self.groups = {}             # category -> {"id":…, "riders":[{name,id,n}]}
         self.used = set()            # every name spoken for this week, any group
         self.total = {}              # name -> trips this week, across every group they work in
@@ -172,7 +175,7 @@ class Allocator:
         return self.quota.get(category) or self.quota.get(wheel) or self.per_rider
 
     def _room(self, name, category=None, wheel=None):
-        return self._quota(category, wheel) - self.total.get(name, 0)
+        return self._quota(category, wheel) - max(self.total.get(name, 0), self.held.get(name, 0))
 
     def _fits(self, name, style, category=None, wheel=None):
         """Room left in this person's week, and the pictures are the kind they already send."""
@@ -216,6 +219,7 @@ class Allocator:
 
     def _take(self, name, style):
         self.total[name] = self.total.get(name, 0) + 1
+        self.held[name] = self.held.get(name, 0) + 1
         have = self.styles.get(name)
         if style and not have:                     # riders from before this rule adopt the first
             self.styles[name] = style
@@ -264,6 +268,26 @@ class Allocator:
                          f"  (คนเดิมจาก {cat})")
                 return fid
         return None
+
+    def folder_of(self, name, category, wheel):
+        """This rider's own folder in the group for one more trip of theirs, made if absent, or None
+        when their week is full: a trip that changes week stays with its rider while they have room."""
+        g = self._load(category)
+        low = bare(name).lower()
+        name = next((n for n in self.used if n.lower() == low), bare(name))
+        if self._room(name, category, wheel) <= 0:
+            return None
+        mine = next((r for r in g["riders"] if r["name"].lower() == low), None)
+        if mine is None:
+            label = folder_label(len(g["riders"]) + 1, name)
+            mine = {"name": name, "id": self.drive.ensure_folder(g["id"], label), "n": 0}
+            g["riders"].append(mine)
+            self.used.add(name)
+            self.made += 1
+            self.log(f"    + {category}/{label}")
+        mine["n"] += 1
+        self._take(name, None)
+        return mine["id"]
 
     def folder_for(self, category, wheel, style=None):
         """Folder id for the next trip, or (None, reason) when the week has no seat left at all.

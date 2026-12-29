@@ -3,6 +3,7 @@
 
 One pass per round over the open weeks, oldest first, each week in the same order:
 
+    riders    a rider above their weekly quota hands the surplus to somebody with room (rider_quota)
     file      read rows go to a rider while their group is under target, then are approved; when an
               approval finds a repeat, the seat is offered to the next waiting row in the same round
     staged    read rows the week has no room for go to next week's _พร้อมอ่าน (move_staged)
@@ -21,6 +22,7 @@ import db
 import file_after_read as far
 import free_dup_seats
 import move_staged
+import rider_quota
 
 MAX_PASSES = 5        # filing again only follows a pass that filed something; this bounds a surprise
 
@@ -65,6 +67,13 @@ def settle(drive, inbox_id, approve, target=None, log=print):
         if not _open(week, set(db.closed_weeks())):     # somebody closed it since the round began
             continue
         try:
+            handed, stuck = rider_quota.even(drive, inbox_id, *week, log=log)
+            if handed:
+                out["weeks"].add(week)
+            if stuck:
+                out["issues"].append((f"quota:{week[0]}", "process",
+                                      f"สัปดาห์ {week[0]}: ไรเดอร์เกินโควตา ย้ายให้ไม่ได้ {len(stuck)} งาน: "
+                                      + " · ".join(stuck[:3])))
             jobs, reasons = _file(drive, week, approve, log, target)
             out["jobs"] |= jobs
             if jobs:

@@ -12,7 +12,8 @@ Which rows: only rows carry_excess moved out of THIS week (its note names the we
 and the job they came from), of the group asked for and still carrying that group's service —
 the slip's earliest trips first, since carry took the latest. What moves, per row, is the carry
 in reverse:
-  1. the row, back to the job it left — else a job for the same rider in this week's group;
+  1. the row, back to the rider it left — else to somebody with room, when that rider's week has
+     filled up meanwhile (rider_quota.py);
   2. the stitched picture, from next week's rider folder into that job's folder;
   3. the delivered picture, if next week's export already named it, into next week's
      Export Pic _แทนที่แล้ว, and customer_image cleared so this week's export names it again;
@@ -30,8 +31,8 @@ from collections import Counter
 from sqlalchemy import select
 
 import db
+import rider_quota
 from carry_excess import REPLACED_DIR, next_week, next_week_folder
-from distribute import NUM_PREFIX, bare, folder_label
 from pipeline import car_is_standard
 
 SERVICE_OF = {"2 W Saver": "Saver Bike", "2 W Standard": "Standard Bike", "4 W Standard": "Standard Car"}
@@ -105,27 +106,26 @@ def chosen(d_from, d_to, group, ids):
     return [(r, jobs[r["job_id"]]) for r in rows]
 
 
-def home_job(row, next_job, d_from, d_to, group):
+def home_job(row, d_from, d_to, group):
     """The job the row left, when it is still this week's and this group's — else None."""
     m = FROM_JOB_RE.search(row.get("note") or "")
     j = db.get_job(int(m.group(1))) if m else None
-    if j and (j["date_from"], j["date_to"]) == (d_from, d_to) and (j.get("category") or "").strip() == group \
-            and j.get("driver_name") == next_job.get("driver_name"):
+    if j and (j["date_from"], j["date_to"]) == (d_from, d_to) and (j.get("category") or "").strip() == group:
         return j
     return None
 
 
-def restored_note(row, d_from, d_to, group, from_job):
+def restored_note(row, d_from, d_to, group, from_job, handed=""):
     """The row's note with the carry and its re-dating taken off, and why it came back on top."""
     parts = [p for p in (row.get("note") or "").split(" | ")
              if not p.startswith(carried_note(*next_week(d_from, d_to))) and not p.startswith("วันที่บนสลิป ")]
-    back = f"ดึงกลับจากสัปดาห์ {'..'.join(next_week(d_from, d_to))} เพราะ {group} นับตาม Service Type ขาดเป้า (จาก job #{from_job})"
+    back = f"ดึงกลับจากสัปดาห์ {'..'.join(next_week(d_from, d_to))} เพราะ {group} นับตาม Service Type ขาดเป้า (จาก job #{from_job}){handed}"
     return " | ".join([back] + parts)
 
 
 def apply(drive, this_week_id, next_exports_id, d_from, d_to, group, picked, log=print, into=None):
     """into: this week's job to put every row in, instead of the one it left or its rider's."""
-    done = Counter()
+    done, failed = Counter(), []
     target = db.get_job(into) if into else None
     if into and not (target and (target["date_from"], target["date_to"]) == (d_from, d_to)
                      and (target.get("category") or "").strip() == group):
@@ -138,27 +138,19 @@ def apply(drive, this_week_id, next_exports_id, d_from, d_to, group, picked, log
             listing[folder_id] = {i["name"]: i["id"] for i in drive.list_images(folder_id)}
         return listing[folder_id].get(name)
 
-    group_dir = None
     replaced = None
+    alloc = rider_quota.allocator(drive, this_week_id, d_from, d_to, log=log)
     for r, nj in picked:
-        home = target or home_job(r, nj, d_from, d_to, group)
-        if home is None:
-            jid = db.find_job(nj["driver_name"], d_from, d_to, category=group, admin=nj.get("admin"))
-            home = db.get_job(jid) if jid else None
-        if home is None:
-            group_dir = group_dir or drive.ensure_folder(this_week_id, group)
-            taken = [int(re.sub(r"[^0-9]", "", m.group(0))) for f in drive.list_folders(group_dir)
-                     for m in [NUM_PREFIX.match(f["name"])] if m and re.search(r"[0-9]", m.group(0))]
-            fid = drive.ensure_folder(group_dir, folder_label(max(taken, default=0) + 1, bare(nj["driver_name"])))
-            jid = db.create_job(nj["driver_name"], "Trips", d_from, d_to, category=group,
-                                folder_name=f"{group}/{bare(nj['driver_name'])}", admin=nj.get("admin"),
-                                drive_folder_id=fid)
-            db.set_job_status(jid, "committed")
-            home = db.get_job(jid)
-            log(f"  + job #{jid} {nj['driver_name']} · {group} · {d_from}..{d_to}")
-        src, dest = nj.get("drive_folder_id"), home.get("drive_folder_id")
+        home = target or home_job(r, d_from, d_to, group)
+        rider = (home or nj)["driver_name"]
+        dest, to, why = rider_quota.seat(alloc, rider, group, own_only=bool(target))
+        if dest is None:
+            failed.append(f"#{r['id']} ({rider}): {why}")
+            continue
+        job = target["id"] if target else rider_quota.job_of(dest, to, group, d_from, d_to, "committed", log)
+        src = nj.get("drive_folder_id")
         pic = find_in(src, r["file_name"]) if src else None
-        if pic and dest:
+        if pic:
             drive.move_file(pic, dest)
             done["ย้ายรูปรวมร่างกลับ"] += 1
         else:
@@ -170,15 +162,17 @@ def apply(drive, this_week_id, next_exports_id, d_from, d_to, group, picked, log
                 replaced = replaced or drive.ensure_folder(next_exports_id, REPLACED_DIR)
                 drive.move_file(cid, replaced)
                 done["เก็บรูปลูกค้าสัปดาห์หน้าออก"] += 1
-        db.move_trips_to_job([r["id"]], home["id"])
         m = SLIP_DAY_RE.search(r.get("note") or "")
-        fields = {"customer_image": None, "note": restored_note(r, d_from, d_to, group, nj["id"])}
+        fields = {"customer_image": None, "note": restored_note(r, d_from, d_to, group, nj["id"], rider_quota.handed_note(rider, to))}
         if m and d_from <= m.group(1) <= d_to:
             fields["trip_date"] = m.group(1)
         elif not (d_from <= (r.get("trip_date") or "") <= d_to):
             fields["trip_date"] = d_to          # next week's day: the nearest day of this week
-        db.update_trip(r["id"], fields)
+        db.move_trips_to_job([r["id"]], job, {r["id"]: fields})
         done["ดึงแถวกลับ"] += 1
+    if failed:
+        raise RuntimeError(f"ดึงกลับแล้ว {done['ดึงแถวกลับ']} แถว · ดึงไม่ได้ {len(failed)} แถว จึงยังอยู่สัปดาห์หน้า: "
+                           + " · ".join(failed[:3]))
     return done
 
 

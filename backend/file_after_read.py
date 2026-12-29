@@ -26,13 +26,12 @@ from sqlalchemy import select
 import config
 import db
 import distribute
-import free_dup_seats
+import rider_quota
 from pipeline import car_is_standard
+from rider_quota import GROUP_OF
 
 HOLDING_RIDER = "(รออ่าน)"
 HOLDING_DIR = "_พร้อมอ่าน"
-GROUP_OF = {"Saver Bike": "2 W Saver", "Standard Bike": "2 W Standard",
-            "Standard Car": "4 W Standard", "Saver Car": "4 W Standard"}
 
 
 def settle_wheel(r):
@@ -88,12 +87,7 @@ def file_rows(drive, week_id, d_from, d_to, rows=None, target=None, log=print):
     if not rows:
         return {"filed": 0, "left": 0, "by_group": {}, "jobs": set(), "reasons": out}
     room = room_left(d_from, d_to, target)
-    pool_names = {k: [n for n, kd in db.name_pool_for(k[0]) if kd == k[1]]
-                  for k in (("2W", "Win"), ("2W", "Home"), ("4W", "Taxi"), ("4W", "Home"))}
-    alloc = distribute.Allocator(drive, week_id, pool_names, log=log,
-                                 styles=db.rider_styles(week_id), first=db.name_pool_first(),
-                                 not_counted=free_dup_seats.dead_pictures(
-                                     db.jobs_by_week().get((d_from, d_to), [])))
+    alloc = rider_quota.allocator(drive, week_id, d_from, d_to, log=log)
     pics = db.drive_ids_for_trips([r["id"] for r in rows])
     jobs_seen, by_group = set(), Counter()
     job_of, rows_of, notes, moves = {}, defaultdict(list), {}, []
@@ -114,19 +108,13 @@ def file_rows(drive, week_id, d_from, d_to, rows=None, target=None, log=print):
         if room.get(group, 0) <= 0:
             out[f"{group} ครบเป้าแล้ว — รอสัปดาห์หน้า"] += 1
             continue
-        wheel = "2W" if group.startswith("2 W") else "4W"
-        fid, err = alloc.folder_for(group, wheel)
+        fid, err = alloc.folder_for(group, rider_quota.wheel_of(group))
         if err:
             out[err[:60]] += 1
             continue
         rider = alloc.rider_at(fid)
         if fid not in job_of:
-            jid = db.find_job_by_folder(fid, d_from) or db.find_job(rider, d_from, d_to, category=group)
-            if jid is None:
-                jid = db.create_job(rider, "Trips", d_from, d_to, category=group,
-                                    folder_name=f"{group}/{distribute.bare(rider)}", drive_folder_id=fid)
-                log(f"  + job #{jid} {rider} · {group}")
-            job_of[fid] = jid
+            job_of[fid] = rider_quota.job_of(fid, rider, group, d_from, d_to, log=log)
         jid = job_of[fid]
         pic = pics.get(r["id"])
         if pic:

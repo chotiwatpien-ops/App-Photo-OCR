@@ -9,7 +9,9 @@ needs no explaining. Who drove them is not a factor.
 
 What moves, per row:
   1. the row, to a job for the same rider under next week's dates and the same group — the one
-     that exists, else one is made with its own rider folder under <next week>/<group>/;
+     that exists, else one is made with its own rider folder under <next week>/<group>/. When that
+     rider's next week is already full it goes to somebody with room (rider_quota.py), and when
+     nobody has any it stays where it is and the run says so;
   2. the stitched picture, into that rider folder;
   3. the delivered picture, OUT of this week's Export Pic into its _แทนที่แล้ว holding folder —
      it was named for this week (WK36-…), and next week's export names its own (WK37-…), so the
@@ -33,7 +35,7 @@ from sqlalchemy import select
 
 import db
 import redate_to_week
-from distribute import NUM_PREFIX, bare, folder_label
+import rider_quota
 from pipeline import car_is_standard
 
 REPLACED_DIR = "_แทนที่แล้ว"
@@ -130,33 +132,9 @@ class Weeks:
         tops = {f["name"].strip(): f["id"] for f in drive.list_folders(inbox_id)}
         self.this_id = tops.get(week_name.strip())
         self.next_id = tops.get(next_name.strip()) or drive.ensure_folder(inbox_id, next_name)
-        self.next_groups = {g["name"].strip(): g["id"] for g in drive.list_folders(self.next_id)}
         self.exports_week_id = exports_week_id
         self.export_dir = ({g["name"].strip(): g["id"] for g in drive.list_folders(exports_week_id)}
                            if exports_week_id else {})
-        self.riders = {}
-        self.made = 0
-
-    def _riders(self, group):
-        if group not in self.riders:
-            gid = self.next_groups.get(group) or self.drive.ensure_folder(self.next_id, group)
-            self.next_groups[group] = gid
-            self.riders[group] = {bare(f["name"]).lower(): (f["id"], f["name"])
-                                  for f in self.drive.list_folders(gid)}
-        return self.riders[group]
-
-    def rider_folder(self, group, name):
-        have = self._riders(group)
-        hit = have.get(bare(name).lower())
-        if hit:
-            return hit[0], False
-        taken = [int(re.sub(r"[^0-9]", "", m.group(0))) for _f, lab in have.values()
-                 for m in [NUM_PREFIX.match(lab)] if m and re.search(r"[0-9]", m.group(0))]
-        label = folder_label(max(taken, default=0) + 1, bare(name))
-        fid = self.drive.ensure_folder(self.next_groups[group], label)
-        have[bare(name).lower()] = (fid, label)
-        self.made += 1
-        return fid, True
 
     def find_in(self, folder_id, file_name):
         """A picture by name in a folder, from a listing taken once per folder.
@@ -185,49 +163,50 @@ def apply(drive, wk, d_from, d_to, excess, log=print):
     # the carried rows take dates inside the week they now belong to, spread in driven order
     new_day = {r["id"]: day for r, day in redate_to_week.spread(rows_all, n_from, n_to)}
     pics = db.drive_ids_for_trips(list(new_day))
+    alloc, jobs = rider_quota.allocator(drive, wk.next_id, n_from, n_to, log=log), {}
     for group, items in excess.items():
-        by_rider = defaultdict(list)
         for r, j in items:
-            by_rider[(j["driver_name"], j.get("admin"))].append((r, j))
-        for (name, admin), rows in by_rider.items():
-            fid, made = wk.rider_folder(group, name)
-            jid = db.find_job(name, n_from, n_to, category=group, admin=admin)
-            if not jid:
-                jid = db.create_job(name, "Trips", n_from, n_to, category=group,
-                                    folder_name=f"{group}/{bare(name)}", admin=admin, drive_folder_id=fid)
-                db.set_job_status(jid, "committed")   # holds finished rows only; "running" would be re-reconciled every round
-                log(f"  + job #{jid} {name} · {group} · {n_from}..{n_to}" + (" (เปิดโฟลเดอร์ใหม่)" if made else ""))
-            for r, j in rows:
-                src = j.get("drive_folder_id")
-                pic = pics.get(r["id"]) or (wk.find_in(src, r["file_name"]) if src else None)
-                if pic:
-                    try:
-                        drive.move_file(pic, fid)
-                    except Exception as e:  # noqa: BLE001 — the row stays with its picture; the rest go on
-                        failed.append(f"#{r['id']}: {str(e)[:80]}")
-                        continue
-                    done["ย้ายรูปรวมร่าง"] += 1
+            rider = j["driver_name"]
+            fid, to, why = rider_quota.seat(alloc, rider, group)
+            if fid is None:
+                failed.append(f"#{r['id']} ({rider}): {why}")
+                continue
+            src = j.get("drive_folder_id")
+            pic = pics.get(r["id"]) or (wk.find_in(src, r["file_name"]) if src else None)
+            if pic:
+                try:
+                    drive.move_file(pic, fid)
+                except Exception as e:  # noqa: BLE001 — the row stays with its picture; the rest go on
+                    failed.append(f"#{r['id']}: Drive ไม่ยอมย้ายรูป {str(e)[:80]}")
+                    continue
+                done["ย้ายรูปรวมร่าง"] += 1
+            else:
+                done["หารูปรวมร่างในโฟลเดอร์เดิมไม่เจอ"] += 1
+            if r.get("customer_image") and wk.exports_week_id:
+                cdir = wk.export_dir.get(group)
+                cid = wk.find_in(cdir, r["customer_image"]) if cdir else None
+                if cid:
+                    drive.move_file(cid, wk.replaced_dir())
+                    done["เก็บรูปลูกค้าเดิมออก"] += 1
                 else:
-                    done["หารูปรวมร่างในโฟลเดอร์เดิมไม่เจอ"] += 1
-                if r.get("customer_image") and wk.exports_week_id:
-                    cdir = wk.export_dir.get(group)
-                    cid = wk.find_in(cdir, r["customer_image"]) if cdir else None
-                    if cid:
-                        drive.move_file(cid, wk.replaced_dir())
-                        done["เก็บรูปลูกค้าเดิมออก"] += 1
-                    else:
-                        done["หารูปลูกค้าเดิมไม่เจอ"] += 1
-                note = f"ยกไปสัปดาห์ {n_from}..{n_to} เพราะ {group} เกินเป้า (เดิม job #{j['id']})"
-                r["note"] = f"{note} | {r['note']}" if r.get("note") else note
-                day = new_day[r["id"]]
-                db.move_trips_to_job([r["id"]], jid, {r["id"]: {
-                    "customer_image": None, "trip_date": day,
-                    "note": redate_to_week.dated_note(r, day, n_from, n_to)}})
-                done["ย้ายแถว"] += 1
-                if done["ย้ายแถว"] % 50 == 0:
-                    log(f"    ย้ายแล้ว {done['ย้ายแถว']} แถว")
+                    done["หารูปลูกค้าเดิมไม่เจอ"] += 1
+            note = (f"ยกไปสัปดาห์ {n_from}..{n_to} เพราะ {group} เกินเป้า (เดิม job #{j['id']})"
+                    + rider_quota.handed_note(rider, to))
+            r["note"] = f"{note} | {r['note']}" if r.get("note") else note
+            day = new_day[r["id"]]
+            # "committed": it holds finished rows only; "running" would be re-reconciled every round
+            if fid not in jobs:
+                jobs[fid] = rider_quota.job_of(fid, to, group, n_from, n_to, "committed", log)
+            db.move_trips_to_job([r["id"]], jobs[fid], {r["id"]: {
+                "customer_image": None, "trip_date": day,
+                "note": redate_to_week.dated_note(r, day, n_from, n_to)}})
+            done["ย้ายแถว"] += 1
+            if done["ย้ายแถว"] % 50 == 0:
+                log(f"    ย้ายแล้ว {done['ย้ายแถว']} แถว")
+    if alloc.made:
+        done["เปิดโฟลเดอร์ไรเดอร์ใหม่"] = alloc.made
     if failed:
-        raise RuntimeError(f"ยกไปแล้ว {done['ย้ายแถว']} แถว · Drive ไม่ยอมย้ายรูป {len(failed)} แถว จึงยังอยู่ที่เดิม: "
+        raise RuntimeError(f"ยกไปแล้ว {done['ย้ายแถว']} แถว · ยกไม่ได้ {len(failed)} แถว จึงยังอยู่ที่เดิม: "
                            + " · ".join(failed[:3]))
     return done
 
@@ -287,10 +266,9 @@ def main(argv=None):
     if not nxt:
         print("✗ ตั้งชื่อโฟลเดอร์สัปดาห์หน้าจากชื่อสัปดาห์นี้ไม่ได้ — ใส่ --next-week")
         return 1
-    done, wk = carry(drive, config.DRIVE_INBOX_FOLDER_ID, a.d_from, a.d_to, excess,
+    done, _wk = carry(drive, config.DRIVE_INBOX_FOLDER_ID, a.d_from, a.d_to, excess,
                      week_name=a.week, next_name=nxt)
     print("\nทำแล้ว: " + " · ".join(f"{k} {v}" for k, v in done.most_common()))
-    print(f"เปิดโฟลเดอร์ไรเดอร์ใหม่ใน '{nxt}' {wk.made} โฟลเดอร์")
     print("ขั้นต่อไป: ingest ด้วย exports_only ทั้งสองสัปดาห์ — รูปลูกค้าของแถวที่ยกจะถูกสร้างใหม่ในชื่อสัปดาห์หน้า")
     return 0
 
