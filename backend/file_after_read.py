@@ -26,6 +26,7 @@ from sqlalchemy import select
 import config
 import db
 import distribute
+import free_dup_seats
 from pipeline import car_is_standard
 
 HOLDING_RIDER = "(รออ่าน)"
@@ -90,7 +91,9 @@ def file_rows(drive, week_id, d_from, d_to, rows=None, target=None, log=print):
     pool_names = {k: [n for n, kd in db.name_pool_for(k[0]) if kd == k[1]]
                   for k in (("2W", "Win"), ("2W", "Home"), ("4W", "Taxi"), ("4W", "Home"))}
     alloc = distribute.Allocator(drive, week_id, pool_names, log=log,
-                                 styles=db.rider_styles(week_id), first=db.name_pool_first())
+                                 styles=db.rider_styles(week_id), first=db.name_pool_first(),
+                                 not_counted=free_dup_seats.dead_pictures(
+                                     db.jobs_by_week().get((d_from, d_to), [])))
     pics = db.drive_ids_for_trips([r["id"] for r in rows])
     jobs_seen, by_group = set(), Counter()
     job_of, rows_of, notes, moves = {}, defaultdict(list), {}, []

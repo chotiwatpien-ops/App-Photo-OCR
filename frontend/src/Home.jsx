@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, exportUrl } from './api.js'
+import { api, exportUrl, riderLabel } from './api.js'
 import { useConfirm } from './Confirm.jsx'
 import NewJobForm from './NewJobForm.jsx'
 import { RunsOverview, IssuesPanel } from './RunsIssues.jsx'
@@ -105,7 +105,7 @@ function JobRow({ j, onOpen, onRenamed }) {
     : j.done ? ['ครบ', 'bg-emerald-100 text-emerald-700'] : ['ว่าง', 'bg-slate-100 text-slate-500']
   return (
     <tr className="border-b border-slate-100 hover:bg-slate-50">
-      <td className="py-1.5 pr-3 font-medium">{j.driver_name}
+      <td className="py-1.5 pr-3 font-medium">{riderLabel(j.driver_name)}
         {!j.category && <span className="ml-2 text-[10px] text-slate-400 border border-slate-200 rounded px-1">มือ</span>}
         {/^\d+$/.test(j.driver_name || '') && (
           <span className="ml-2 text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-1"

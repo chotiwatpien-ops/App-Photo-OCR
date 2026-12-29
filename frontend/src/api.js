@@ -122,3 +122,7 @@ export const api = {
   commit: (id, force = false) =>
     fetch(`/api/jobs/${id}/commit${force ? '?force=true' : ''}`, { method: 'POST' }).then(handle),
 }
+
+// The job that holds pictures not in a rider's folder yet is stored as '(รออ่าน)' (db.HOLDING_RIDER),
+// but most of its rows have been read; what they wait for is the folder.
+export const riderLabel = (name) => (name === '(รออ่าน)' ? 'กองพัก (รอลงโฟลเดอร์)' : name)

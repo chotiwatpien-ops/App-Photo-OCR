@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, exportUrl } from './api.js'
+import { api, exportUrl, riderLabel } from './api.js'
 import AnswerKey from './AnswerKey.jsx'
 import Dashboard from './Dashboard.jsx'
 import Home from './Home.jsx'
@@ -110,7 +110,7 @@ export default function App() {
 
   useEffect(() => {
     const names = { overview: 'ภาพรวม', queue: 'คิวตรวจ', dups: 'งานซ้ำ', report: 'สรุปงาน', data: 'ค้นหางาน', close: 'ปิดสัปดาห์', tools: 'เครื่องมือเพิ่มเติม', key: 'ชุดเฉลย' }
-    const here = window.location.hash === '#support' ? 'Support' : activeJob ? activeJob.driver_name : names[view]
+    const here = window.location.hash === '#support' ? 'Support' : activeJob ? riderLabel(activeJob.driver_name) : names[view]
     document.title = here ? `${here} · Rider Photo OCR` : 'Rider Photo OCR'
   }, [view, activeJob])
 
@@ -246,7 +246,7 @@ export default function App() {
                         return (
                           <tr key={j.id} className="border-b border-slate-100 hover:bg-slate-50">
                             <td className="py-2 pr-3 text-slate-400">{j.id}</td>
-                            <td className="py-2 pr-3 font-medium">{j.driver_name}</td>
+                            <td className="py-2 pr-3 font-medium">{riderLabel(j.driver_name)}</td>
                             <td className="py-2 pr-3 text-slate-500">{j.date_from} → {j.date_to}</td>
                             <td className="py-2 pr-3">
                               {j.done_count}/{j.trip_count}

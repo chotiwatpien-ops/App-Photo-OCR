@@ -30,7 +30,6 @@ from datetime import date, timedelta
 import batch_client
 import db
 import excel_writer
-import file_after_read
 import pipeline
 import config
 from config import DRIVE_PARALLEL, INGEST_PARALLEL
@@ -759,6 +758,7 @@ def _run(drive, inbox_id, exports_id, run_id, dry_run=False, limit=None, only=No
     issues = []  # (key, kind, message) — synced to ingest_issues at the end (auto-resolve)
     mark = _utc_now()                       # everything after this moment belongs to the next round
     staged_jobs = set()                     # jobs that received rows filed after reading
+    staged_stuck = {}                       # {week: why read rows with room were not filed}
     if isinstance(drive, DriveClient) and not dry_run and not only:
         prepare_weeks(drive, inbox_id)
     quiet = nothing_new(drive) if not only else None
@@ -1219,9 +1219,11 @@ def _run(drive, inbox_id, exports_id, run_id, dry_run=False, limit=None, only=No
 
     if config.POOL_STAGE and not dry_run:
         # whatever read them — this round's live read, or a batch answered days later — rows in
-        # the waiting room are filed here, once, by what their own slip says
+        # the waiting room are filed here, once, by what their own slip says; what a full week
+        # cannot take goes to the next one in the same round (settle_weeks.py)
         import free_dup_seats as _fds_stage
         import move_staged
+        import settle_weeks
         shut_stage = set(db.closed_weeks())
         try:
             touched_weeks |= move_staged.fill_earlier(
@@ -1231,41 +1233,32 @@ def _run(drive, inbox_id, exports_id, run_id, dry_run=False, limit=None, only=No
             log(f"  ✗ เติมสัปดาห์ก่อนหน้าให้ครบไม่สำเร็จ: {str(e)[:150]}")
             issues.append(("fill-earlier", "process", f"เติมสัปดาห์ก่อนหน้าให้ครบไม่สำเร็จ: {str(e)[:200]}"))
             errors += 1
-        for (wf, wt), js in sorted(db.jobs_by_week().items()):
-            hold = [j for j in js if (j.get("driver_name") or "") == HOLDING_RIDER]
-            if not hold or not _fds_stage.week_is_open(wf, wt, closed=shut_stage):
-                continue
-            if not file_after_read.staged_rows(wf, wt):
-                continue
-            fid = hold[0].get("drive_folder_id")
-            week_id = (drive.file_meta(fid).get("parents") or [None])[0] if fid else None
-            try:
-                filed = file_after_read.file_rows(drive, week_id, wf, wt, log=log)
-            except Exception as e:  # noqa: BLE001 — filing must not take the round down
-                log(f"  ✗ ลงที่หลังอ่านของสัปดาห์ {wf} ไม่สำเร็จ: {str(e)[:150]}")
-                issues.append((f"file:{wf}", "process", f"ลงที่หลังอ่านของสัปดาห์ {wf} ไม่สำเร็จ: {str(e)[:200]}"))
-                errors += 1
-                continue
-            staged_jobs |= filed["jobs"]
-            if filed["filed"]:
-                touched_weeks.add((wf, wt))
+
+        def approve_filed(job_ids):
+            nonlocal approved, flagged, errors
+            log(f"📥 ปิดงานให้ job ที่เพิ่งรับแถวจากที่พัก {len(job_ids)} job")
+            for jid, d1, d2 in db.jobs_dates(job_ids):
+                try:
+                    pipeline.pair_fragments(jid)
+                    if d1 and d2:
+                        pipeline.spread_dates(jid, d1, d2, only_missing=True)
+                    st = db.auto_approve_job(jid, fresh_ids=fresh_round)
+                    approved += st["approved"]
+                    flagged += st["flagged"]
+                    keep_images_for_waiting(jid, drive=drive)    # none was kept while it sat in the waiting room
+                except Exception as e:  # noqa: BLE001
+                    log(f"  ✗ job #{jid}: ปิดงานหลังลงที่ไม่สำเร็จ — {str(e)[:120]}")
+                    errors += 1
+
+        settled = settle_weeks.settle(drive, config.DRIVE_INBOX_FOLDER_ID, approve_filed, log=log)
+        staged_jobs = settled["jobs"]
+        staged_stuck = settled["stuck"]
+        touched_weeks |= settled["weeks"]
+        issues += settled["issues"]
+        errors += len(settled["issues"])
     if staged_jobs:
-        log(f"📥 ปิดงานให้ job ที่เพิ่งรับแถวจากที่พัก {len(staged_jobs)} job")
-        for jid, d1, d2 in db.jobs_dates(staged_jobs):
-            try:
-                pipeline.pair_fragments(jid)
-                if d1 and d2:
-                    pipeline.spread_dates(jid, d1, d2, only_missing=True)
-                st = db.auto_approve_job(jid, fresh_ids=fresh_round)
-                approved += st["approved"]
-                flagged += st["flagged"]
-                keep_images_for_waiting(jid, drive=drive)    # none was kept while it sat in the waiting room
-            except Exception as e:  # noqa: BLE001
-                log(f"  ✗ job #{jid}: ปิดงานหลังลงที่ไม่สำเร็จ — {str(e)[:120]}")
-                errors += 1
         errs_st, _failed = export_only(drive, exports_id, only_job_ids=staged_jobs, with_xlsx=False)
         errors += errs_st
-
 
     # A row approved anywhere but a reading path (the อนุมัติ button, the review sweep above) has
     # no picture yet: only approved rows are pictured, so this is where its picture is made.
@@ -1316,6 +1309,10 @@ def _run(drive, inbox_id, exports_id, run_id, dry_run=False, limit=None, only=No
                 log(f"🪑 {wk_from}: รูปซ้ำในโฟลเดอร์ไรเดอร์ {res['files']} ใบ · "
                     f"ย้ายออก {res['moved']} · ที่นั่งคืน {res['seats']} เที่ยว"
                     + (" · ⚠ เกินเพดาน จึงไม่ย้าย รอคนดู" if res["over_cap"] else ""))
+            if res["over_cap"]:
+                issues.append((f"dupseats:{wk_from}", "folder",
+                               f"สัปดาห์ {wk_from}: รูปซ้ำ {res['files']} ใบยังอยู่ในโฟลเดอร์ไรเดอร์ เกินเพดาน "
+                               f"{config.CLEAN_DUP_SEATS_MAX} ใบต่อรอบ จึงไม่ย้ายเอง (ไม่กินที่นั่ง งานยังลงได้ตามปกติ)"))
 
     if not dry_run and not only:
         # Pictures of rows deleted on the web: the web server cannot reach Drive, so it writes the
@@ -1369,13 +1366,15 @@ def _run(drive, inbox_id, exports_id, run_id, dry_run=False, limit=None, only=No
             bits = " · ".join(f"{k} {v}" for k, v in sorted(card["by_service"].items()))
             log(f"🧾 ใบตรวจ {wf}: {bits}")
             for svc, over in sorted(card["over"].items()):
-                why = f"{svc} ของสัปดาห์ {wf} เกินเป้า {config.WEEKLY_TARGET_PER_GROUP} อยู่ {over} งาน — ยกส่วนเกินไปสัปดาห์หน้า"
+                why = (f"{svc} ของสัปดาห์ {wf} เกินเป้า {config.WEEKLY_TARGET_PER_GROUP} อยู่ {over} งาน และรอบนี้ยก"
+                       f"ไปสัปดาห์หน้าไม่ได้ (สัปดาห์หน้าปิดแล้ว หรือนับงานเดียวกันไว้แล้ว)")
                 issues.append((f"target:{wf}:{svc}", "folder", why))
                 log(f"  ⚠ {why}")
             if card["staged"]:
                 bits_st = " · ".join(f"{k} {v}" for k, v in sorted(card["staged"].items()))
+                because = " · ".join(f"{k} {v}" for k, v in staged_stuck.get((wf, wt), {}).items())
                 why = (f"สัปดาห์ {wf}: {sum(card['staged'].values())} แถวอ่านแล้วแต่ยังค้างในกองพัก "
-                       f"_พร้อมอ่าน ({bits_st}) — กลุ่มเต็มหรือไม่มีกลุ่มรับ")
+                       f"_พร้อมอ่าน ({bits_st}) — {because or 'รอรอบถัดไปลงให้'}")
                 issues.append((f"staged:{wf}", "staged", why))
                 log(f"  ⚠ {why}")
             if card["no_picture"]:

@@ -75,7 +75,8 @@ def excess_rows(d_from, d_to, target, groups=GROUPS):
     Rows still in the week's _พร้อมอ่าน (the '(รออ่าน)' job) are not the week's work yet: counted,
     they made a group look over target by however many sat there, and the carry then took that
     many FILED rows away (found writing the close-week button, 2026-10-02; W39 closed with 27 Car
-    rows waiting). move_staged.py is what moves them."""
+    rows waiting). move_staged.py is what moves them. Rows in the review queue are not counted
+    either (Fiat 2026-11-12), as db.week_group_counts and db.week_scorecard do."""
     jobs = {j["id"]: j for j in db.jobs_by_week().get((d_from, d_to), [])
             if j.get("driver_name") != db.HOLDING_RIDER}
     if not jobs:
@@ -85,7 +86,7 @@ def excess_rows(d_from, d_to, target, groups=GROUPS):
         rows = [dict(r) for r in c.execute(
             select(t.id, t.job_id, t.file_name, t.trip_date, t.trip_time, t.customer_image,
                    t.note, t.service_type, t.booking_code)
-            .where(t.job_id.in_(list(jobs)), t.status == "done")).mappings().all()]
+            .where(t.job_id.in_(list(jobs)), t.status == "done", t.committed == 1)).mappings().all()]
         # booking codes next week already bills: a row carrying one of them would be counted twice
         # there (verify-duplicate-guard, 2026-10-31) — it stays, and the next row in line goes
         n_from, n_to = next_week(d_from, d_to)
@@ -224,6 +225,20 @@ def apply(drive, wk, d_from, d_to, excess, log=print):
     return done
 
 
+def carry(drive, inbox_id, d_from, d_to, excess, log=print, week_name=None, next_name=None):
+    """Find both weeks' folders and carry `excess` (excess_rows) over. Returns (what was done, Weeks)."""
+    from ingest import export_week_folder, parse_range
+    by_start = {rng[0].isoformat(): f["name"] for f in drive.list_folders(inbox_id)
+                if f["name"].strip().lower().startswith("week") and (rng := parse_range(f["name"]))}
+    week_name = week_name or by_start.get(d_from)
+    if week_name is None:
+        raise RuntimeError(f"ไม่พบโฟลเดอร์สัปดาห์ที่เริ่ม {d_from} ใน Inbox")
+    next_name = (next_name or by_start.get(next_week(d_from, d_to)[0])
+                 or next_week_folder(week_name, d_from, d_to))
+    wk = Weeks(drive, inbox_id, week_name, next_name, export_week_folder(drive, d_from))
+    return apply(drive, wk, d_from, d_to, excess, log=log), wk
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ยกงานที่เกินเป้าของแต่ละกลุ่มไปสัปดาห์ถัดไป")
     ap.add_argument("--week", required=True, help="ชื่อโฟลเดอร์สัปดาห์นี้บน Drive")
@@ -265,11 +280,8 @@ def main(argv=None):
     if not nxt:
         print("✗ ตั้งชื่อโฟลเดอร์สัปดาห์หน้าจากชื่อสัปดาห์นี้ไม่ได้ — ใส่ --next-week")
         return 1
-    inbox = config.DRIVE_INBOX_FOLDER_ID
-    from ingest import export_week_folder
-    exports_week = export_week_folder(drive, a.d_from)
-    wk = Weeks(drive, inbox, a.week, nxt, exports_week)
-    done = apply(drive, wk, a.d_from, a.d_to, excess)
+    done, wk = carry(drive, config.DRIVE_INBOX_FOLDER_ID, a.d_from, a.d_to, excess,
+                     week_name=a.week, next_name=nxt)
     print("\nทำแล้ว: " + " · ".join(f"{k} {v}" for k, v in done.most_common()))
     print(f"เปิดโฟลเดอร์ไรเดอร์ใหม่ใน '{nxt}' {wk.made} โฟลเดอร์")
     print("ขั้นต่อไป: ingest ด้วย exports_only ทั้งสองสัปดาห์ — รูปลูกค้าของแถวที่ยกจะถูกสร้างใหม่ในชื่อสัปดาห์หน้า")

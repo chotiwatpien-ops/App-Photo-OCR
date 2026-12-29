@@ -2857,7 +2857,8 @@ def week_scorecard(date_from, date_to, target=None):
             # the page sent people to look for an upload fault (2026-09-21). Said on their own.
             out["staged"][svc] = out["staged"].get(svc, 0) + 1
             continue
-        out["by_service"][svc] = out["by_service"].get(svc, 0) + 1
+        if r["committed"]:              # the queue is not counted (Fiat 2026-11-12), as on every page
+            out["by_service"][svc] = out["by_service"].get(svc, 0) + 1
         pic = r["customer_image"]
         if pic:
             seen_pic[pic] = seen_pic.get(pic, 0) + 1

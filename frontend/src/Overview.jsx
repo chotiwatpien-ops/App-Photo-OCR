@@ -190,25 +190,25 @@ function Group({ g, target }) {
           {g.over ? `เกินเป้า ${fmt(g.over)}` : full ? 'ครบเป้า' : `ยังขาด ${fmt(g.short)}`}
         </span>
       </div>
-      <p className="text-[30px] leading-none font-semibold tracking-tight">{fmt(g.have)}<span className="text-base font-normal text-muted"> / {fmt(target)}</span></p>
+      <p className="text-[30px] leading-none font-semibold tracking-tight">{fmt(g.filed)}<span className="text-base font-normal text-muted"> / {fmt(target)}</span></p>
       <div aria-hidden="true" className="h-2.5 rounded-full bg-line-soft flex overflow-hidden">
         <span className="bg-ok" style={{ width: pct(g.filed) }} />
-        <span className="bg-wait" style={{ width: pct(Math.max(0, Math.min(g.reading, target - g.filed))) }} />
+        <span className="bg-wait" style={{ width: pct(Math.max(0, Math.min(g.staged + g.reading, target - g.filed))) }} />
       </div>
-      <dl className="grid grid-cols-3 gap-2 text-sm">
-        {[['ลงไฟล์แล้ว', g.filed, 'bg-ok'], ['รอตรวจ', g.review, 'bg-warn'], ['รออ่าน', g.reading, 'bg-wait']].map(([l, n, c]) => (
+      <dl className="grid grid-cols-2 gap-x-2 gap-y-3 text-sm">
+        {[['ลงไฟล์แล้ว', g.filed, 'bg-ok'], ['รอตรวจ', g.review, 'bg-warn'], ['อ่านแล้ว รอลงไฟล์', g.staged, 'bg-wait'], ['รออ่าน', g.reading, 'bg-line']].map(([l, n, c]) => (
           <div key={l}>
             <dt className="text-muted flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${c}`} />{l}</dt>
             <dd className="font-semibold text-[15px]">
-              {fmt(n)}{l === 'รอตรวจ' && n > 0 && <span className="text-xs font-normal text-muted"> ยังไม่นับ</span>}
+              {fmt(n)}{l !== 'ลงไฟล์แล้ว' && n > 0 && <span className="text-xs font-normal text-muted"> ยังไม่นับ</span>}
             </dd>
           </div>
         ))}
       </dl>
       <p className={`pt-3 border-t border-line-soft text-sm ${full ? 'text-ink-soft' : 'text-warn-ink'}`}>
         {full
-          ? (g.over ? `เกินเป้า ${fmt(g.over)} เที่ยว — ตอนปิดสัปดาห์จะยกไปสัปดาห์หน้าให้เอง` : 'ครบเป้าแล้ว')
-          : `ต้องขอรูปเพิ่มอีก ${fmt(g.short)} เที่ยว`}
+          ? (g.over ? `เกินเป้า ${fmt(g.over)} เที่ยว — รอบถัดไปยกไปสัปดาห์หน้าให้เอง` : 'ครบเป้าแล้ว')
+          : g.ask ? `ต้องขอรูปเพิ่มอีก ${fmt(g.ask)} เที่ยว` : 'รูปพอแล้ว รอระบบลงไฟล์ให้ ไม่ต้องขอเพิ่ม'}
       </p>
     </article>
   )
@@ -348,7 +348,7 @@ export default function Overview({ onGo }) {
           <h2 id="riders-h" className="text-[17px] font-semibold">ไรเดอร์ที่ยังรับงานได้</h2>
           <p className="text-sm text-muted mb-2">ใช้ขอรูปเพิ่มจากกลุ่มที่ยังขาด · คนละไม่เกินโควตาของกลุ่ม</p>
           {data.riders.length === 0 ? (
-            <p className="text-sm text-muted py-3">{data.groups.every((g) => !g.short) ? 'ทุกกลุ่มครบเป้าแล้ว' : 'ไรเดอร์ที่มีอยู่รับครบโควตาแล้ว'}</p>
+            <p className="text-sm text-muted py-3">{data.groups.every((g) => !g.ask) ? 'ทุกกลุ่มครบเป้าแล้ว' : 'ไรเดอร์ที่มีอยู่รับครบโควตาแล้ว'}</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

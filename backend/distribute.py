@@ -72,7 +72,7 @@ class Allocator:
     working', or 'this week is 70% Win' — can be answered from inside a single group."""
 
     def __init__(self, drive, week_id, pool, per_rider=None, seed=None, log=print, styles=None,
-                 quota=None, first=None):
+                 quota=None, first=None, not_counted=()):
         self.drive, self.week_id, self.log = drive, week_id, log
         self.per_rider = per_rider or config.EXPECTED_TRIPS_PER_WEEK
         # {group or wheel: trips a rider may hold this week when the trip being placed is of
@@ -86,6 +86,8 @@ class Allocator:
         # names Ops marked 'ใช้ก่อน' (db.name_pool_first): drawn before any other new name, even
         # ahead of the Win/Taxi mix, which the rest of the week then evens out
         self.first = set(first or ())
+        # Drive ids of pictures on nobody's bill (free_dup_seats.dead_pictures): they take no seat
+        self.not_counted = set(not_counted)
         self.groups = {}             # category -> {"id":…, "riders":[{name,id,n}]}
         self.used = set()            # every name spoken for this week, any group
         self.total = {}              # name -> trips this week, across every group they work in
@@ -124,7 +126,7 @@ class Allocator:
             if re.match(r"^\s*admin\b", f["name"], re.IGNORECASE):
                 continue             # the old layout; leave those alone
             name = bare(f["name"])
-            n = len(self.drive.list_images(f["id"]))
+            n = sum(im["id"] not in self.not_counted for im in self.drive.list_images(f["id"]))
             riders.append({"name": name, "id": f["id"], "n": n})
             self.used.add(name)
             self.total[name] = self.total.get(name, 0) + n

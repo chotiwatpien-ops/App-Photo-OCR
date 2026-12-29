@@ -2,12 +2,14 @@
 """What the customer's first screen shows for one week — the 'ภาพรวม' tab (redesign 2026-10).
 
 Counted by Service Type, the way the customer counts, and split by where each trip stands:
-in the file, waiting for a person, or still being read. Then what to do next, in the order it
-should be done, so someone opening the app for the first time is not left to work that out.
+in the file, waiting for a person, read and waiting to be filed, or still being read. Then what
+to do next, in the order it should be done, so someone opening the app for the first time is not
+left to work that out.
 
-A row not read yet has no Service Type; it is placed by its folder's group, as the pool placed
-it. A read row still in _พร้อมอ่าน is filed by the next round by itself, so to the person
-looking it is still 'being read'.
+The figure against the target is approved trips only, the same as สรุปงาน and ปิดสัปดาห์: W51 said
+"เกินเป้า 56" here and "ขาด 514" there (Fiat 2026-12-29). What is on its way in only lowers how many
+pictures to ask for. A row not read yet has no Service Type; it is placed by its folder's group,
+as the pool placed it.
 """
 from datetime import datetime, timedelta
 
@@ -39,30 +41,34 @@ def week_rows(d_from, d_to):
 
 
 def progress(rows, target):
-    out = {s: {"service": s, "filed": 0, "review": 0, "reading": 0} for s in SERVICES}
-    unplaced = errors = 0
+    out = {s: {"service": s, "filed": 0, "review": 0, "staged": 0, "reading": 0} for s in SERVICES}
+    unplaced, errors = {"reading": 0, "staged": 0}, 0
     for r in rows:
         holding = r["driver_name"] == db.HOLDING_RIDER
         if r["status"] == "error":
             errors += 1
             continue
-        if r["status"] == "pending" or (r["status"] == "done" and holding):
+        if r["status"] == "pending":
             key = "reading"
+        elif r["status"] == "done" and holding:
+            key = "staged"
         elif r["status"] == "done":
             key = "filed" if r["committed"] else "review"
         else:
             continue                               # duplicate / voided: on nobody's bill
         svc = _service(r)
         if svc is None:
-            unplaced += key == "reading"
+            if key in unplaced:
+                unplaced[key] += 1
             continue
         out[svc][key] += 1
     groups = []
     for s in SERVICES:
         g = out[s]
-        g["have"] = g["filed"] + g["reading"]        # the review queue is not counted ahead (db.week_group_counts)
-        g["short"] = max(0, target - g["have"])
-        g["over"] = max(0, g["have"] - target)
+        g["short"] = max(0, target - g["filed"])
+        g["over"] = max(0, g["filed"] - target)
+        # pictures to ask for: the review queue is not counted ahead (db.week_group_counts)
+        g["ask"] = max(0, g["short"] - g["staged"] - g["reading"])
         groups.append(g)
     return groups, unplaced, errors
 
@@ -151,13 +157,14 @@ def build(d_from, d_to, albums=(), now=None):
     rows = week_rows(d_from, d_to)
     groups, unplaced, errors = progress(rows, target)
     reasons = review_reasons(d_from, d_to)
-    reading = sum(g["reading"] for g in groups) + unplaced
+    reading = sum(g["reading"] for g in groups) + unplaced["reading"]
+    staged = sum(g["staged"] for g in groups) + unplaced["staged"]
     last = db.latest_ingest_run()
     finished = datetime.fromisoformat(last["finished_at"]) if last and last.get("finished_at") else None
     batches = db.open_batches()
     oldest = batches[0] if batches else None
     running = bool(last and not last.get("finished_at"))
-    short = {g["service"]: g["short"] for g in groups if g["short"]}
+    short = {g["service"]: g["ask"] for g in groups if g["ask"]}
     roster = [(w, f"{n} {k}".strip()) for w in ("2W", "4W") for n, k in db.name_pool_for(w)] if short else []
     riders = riders_with_room(rows, set(short), roster)
     today = now.date().isoformat()
@@ -182,6 +189,14 @@ def build(d_from, d_to, albums=(), now=None):
                       "title": f"รอผลอ่าน {reading:,} รูป",
                       "sub": ("กำลังอ่านอยู่ตอนนี้" if running else f"จะเข้าระบบรอบถัดไป ประมาณ {nxt:%H:%M}")
                              + " — ไม่ต้องส่งรูปซ้ำ", "action": "", "go": ""})
+    if staged:
+        parts = [f"{g['service']} {g['staged']:,}" for g in groups if g["staged"]]
+        if unplaced["staged"]:
+            parts.append(f"ไม่มี Service Type {unplaced['staged']:,} (ต้องเลือกให้ในงานกองพัก)")
+        todos.append({"kind": "staged", "tone": "wait", "mark": "…",
+                      "title": f"อ่านแล้ว รอลงไฟล์ {staged:,} งาน",
+                      "sub": " · ".join(parts) + f" — รอบถัดไปประมาณ {next_round(now, finished, oldest):%H:%M} "
+                             "ลงให้เอง ส่วนที่เกินเป้าไปสัปดาห์หน้า", "action": "", "go": ""})
     if errors:
         todos.append({"kind": "errors", "tone": "warn", "mark": f"{errors:,}",
                       "title": f"รูปที่อ่านไม่สำเร็จ {errors:,} รูป",

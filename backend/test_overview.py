@@ -58,16 +58,20 @@ check("นับตาม Service Type ไม่ใช่โฟลเดอร�
 check("แถวรอตรวจนับเป็น 'รอตรวจ'", g["Standard Bike"]["review"] == 2)
 check("รูปที่ยังไม่อ่านนับตามกลุ่มของโฟลเดอร์", g["Standard Bike"]["reading"] == 1)
 check("'Standard | Women driver' เป็นรถยนต์", g["Standard Car"]["review"] == 1)
-check("❗ แถวที่อ่านแล้วรอลงโฟลเดอร์นับเป็น 'รออ่าน' ไม่ใช่รอตรวจ", g["Standard Car"]["reading"] == 1)
-check("❗ แถวซ้ำและแถวรอตรวจไม่นับเข้าเป้า (เฟียส 2026-11-12)", g["Standard Car"]["have"] == 1)
-check("ขาดเท่าไหร่ต่อ Service Type", g["Standard Bike"]["short"] == 3 and g["Standard Car"]["short"] == 4 and g["Saver Bike"]["short"] == 0)
-check("รูปในกองที่ยังไม่รู้กลุ่มนับรวมในรออ่านทั้งหมด", ov["reading"]["total"] == 3)
+check("❗ งานที่อ่านแล้วไม่ขึ้นว่า 'รออ่าน' (เฟียส 2026-12-29)",
+      g["Standard Car"]["staged"] == 1 and g["Standard Car"]["reading"] == 0)
+check("❗ นับเข้าเป้าเฉพาะที่อนุมัติแล้ว: งานรอลงไฟล์ รอตรวจ และงานซ้ำไม่นับ", g["Standard Car"]["filed"] == 0)
+check("ขาดเท่าไหร่ต่อ Service Type นับจากงานที่อนุมัติแล้ว",
+      g["Standard Bike"]["short"] == 4 and g["Standard Car"]["short"] == 5 and g["Saver Bike"]["short"] == 0)
+check("ขอรูปเพิ่มเท่าที่ขาดจริง หักงานที่กำลังเข้ามา", g["Standard Bike"]["ask"] == 3 and g["Standard Car"]["ask"] == 4)
+check("รูปในกองที่ยังไม่รู้กลุ่มนับรวมในรออ่านทั้งหมด", ov["reading"]["total"] == 2)
 check("รูปอ่านไม่สำเร็จนับแยก", ov["errors"] == 1)
 
 r = ov["review"]
 check("เหตุผลในคิว: ตัวเลข 1 · ไม่มีวันที่ 1 · ผ่านรอกด 1", (r["money"], r["date"], r["ready"], r["total"]) == (1, 1, 1, 3))
 kinds = [t["kind"] for t in ov["todos"]]
-check("❗ สิ่งที่ต้องทำเรียง: ตรวจคิว → ขอรูปเพิ่ม → รอผลอ่าน → รูปอ่านไม่ได้", kinds == ["review", "short", "reading", "errors"])
+check("❗ สิ่งที่ต้องทำเรียง: ตรวจคิว → ขอรูปเพิ่ม → รอผลอ่าน → รอลงไฟล์ → รูปอ่านไม่ได้",
+      kinds == ["review", "short", "reading", "staged", "errors"])
 check("ข้อความขอรูปบอกจำนวนต่อ Service Type", "Standard Bike 3" in ov["todos"][1]["title"] and "Standard Car 4" in ov["todos"][1]["title"])
 rr = {x["name"]: x for x in ov["riders"]}
 check("ไรเดอร์ที่ยังรับได้: เฉพาะคนที่รถตรงกับกลุ่มที่ขาด", set(rr) == {"กิตติ Win", "ธีรพล Win", "สมหมาย Taxi"})

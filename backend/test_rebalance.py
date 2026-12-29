@@ -135,7 +135,7 @@ class FakeDrive:
 
     def list_images(self, pid):
         n = self.images.get(pid, 0)
-        return n if isinstance(n, list) else [None] * n
+        return n if isinstance(n, list) else [{"id": f"{pid}#{i}"} for i in range(n)]
 
     def move_file(self, fid, new_parent):
         for pid, n in list(self.images.items()):

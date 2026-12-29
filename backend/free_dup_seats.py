@@ -59,6 +59,13 @@ def dead_trips(jobs):
     return dict(out)
 
 
+def dead_pictures(jobs):
+    """Drive ids of the parked rows' pictures, wherever they are now. The allocator leaves them out
+    of a rider's count: the sweep stops at its cap, and W51 kept 616 of them in the 2W folders for
+    a week, so every seat looked taken and 570 read trips could not be filed (2026-12-29)."""
+    return set(db.drive_ids_for_trips([t["id"] for ts in dead_trips(jobs).values() for t in ts]).values())
+
+
 # Jobs whose folders were found holding none of their parked rows' pictures, with the parked set
 # they were checked against. A parked row's picture leaves once and does not come back, so while
 # a job's parked set is unchanged its folder has nothing to give — listing it again, every job,

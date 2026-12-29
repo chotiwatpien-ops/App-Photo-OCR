@@ -3,9 +3,8 @@
 
 A pair is read in <Week>/_พร้อมอ่าน/ and filed into a rider's folder afterwards
 (file_after_read.py) — but only while its group is under target. When the group is full the row
-stays in the waiting room for good: never filed, never approved, never pictured. W38 held 15
-Standard Car rows like that for a week, and the round's scorecard read them as the car group over
-target and as 19 rows without a delivered picture (Fiat asked about it on 2026-09-21).
+has nowhere to go in its own week. Every ingest round (settle_weeks.py) and the close move it on;
+until 2026-12-29 only the close did, and W51 held 185 Saver Bike rows read and waiting for days.
 
 What happens:
   * per group, the earliest-driven rows stay, as many as the week still has room for — the next
@@ -88,22 +87,26 @@ def apply(drive, inbox_id, d_from, d_to, move, log=print):
     done = Counter()
     rows = [r for r, _g in move]
     pics = db.drive_ids_for_trips([r["id"] for r in rows])
-    for r in rows:
+
+    def move_picture(r):
         pic = pics.get(r["id"])
-        if pic:
-            try:
-                drive.move_file(pic, hold)
-                done["ย้ายรูป"] += 1
-            except Exception as e:                                # noqa: BLE001
-                done[f"ย้ายรูปไม่สำเร็จ: {str(e)[:40]}"] += 1
-        else:
-            done["ไม่พบรูปบน Drive"] += 1
+        if not pic:
+            return "ไม่พบรูปบน Drive"
+        try:
+            drive.move_file(pic, hold)
+            return "ย้ายรูป"
+        except Exception as e:                                    # noqa: BLE001
+            return f"ย้ายรูปไม่สำเร็จ: {str(e)[:40]}"
+    with ThreadPoolExecutor(max_workers=max(1, config.DRIVE_PARALLEL)) as ex:
+        done.update(ex.map(move_picture, rows))
     db.move_trips_to_job([r["id"] for r in rows], jid)
+    fields = {}
     for r, new in redate_to_week.spread(rows, n_from, n_to):
         note = (f"ย้ายจากกองพัก {d_from}..{d_to} ไป {n_from}..{n_to} เพราะกลุ่มเต็ม · "
                 f"วันที่บนสลิป {r.get('trip_date')} → ลงเป็น {new}")
-        db.update_trip(r["id"], {"trip_date": new, "note": f"{note} | {r['note']}" if r.get("note") else note})
-        done["ย้ายแถว"] += 1
+        fields[r["id"]] = {"trip_date": new, "note": f"{note} | {r['note']}" if r.get("note") else note}
+    db.set_trip_fields(fields)
+    done["ย้ายแถว"] += len(fields)
     log(f"  → job #{jid} {far.HOLDING_RIDER} · {n_from}..{n_to} ({week['name']}/{far.HOLDING_DIR})")
     return done, jid
 
@@ -287,6 +290,7 @@ def fill_earlier(drive, inbox_id, open_weeks, target=None, log=print):
     for (into, came), n in repeats.items():
         log(f"    ข้าม {n} แถวของสัปดาห์ {came[0]}: สัปดาห์ {into[0]} นับรหัสการจองนี้แล้ว ดึงมาจะนับซ้ำ")
     return {w for pair in plan for w in pair}
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ย้ายแถวที่ค้างในกองพักเพราะกลุ่มเต็ม ไปกองพักสัปดาห์หน้า")

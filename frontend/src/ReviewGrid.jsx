@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { api, exportUrl } from './api.js'
+import { api, exportUrl, riderLabel } from './api.js'
 import { useConfirm } from './Confirm.jsx'
 
 // one car product: Saver Car counts as Standard Car (Fiat 2026-10-31), so it is no longer offered
@@ -224,7 +224,7 @@ export default function ReviewGrid({ job, health, onBack, onJobUpdate }) {
         <div className="flex items-center gap-4">
           <button onClick={onBack} className="text-sm text-blue-600 hover:underline">← กลับ</button>
           <div>
-            <h2 className="font-semibold text-lg">{job.driver_name}</h2>
+            <h2 className="font-semibold text-lg">{riderLabel(job.driver_name)}</h2>
             <p className="text-sm text-slate-500">
               {job.date_from} → {job.date_to} · {trips.length} รูป
             </p>

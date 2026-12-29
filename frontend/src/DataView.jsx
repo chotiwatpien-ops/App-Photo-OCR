@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, exportUrl } from './api.js'
+import { api, exportUrl, riderLabel } from './api.js'
 import Icon from './Icon.jsx'
 
 // ข้อมูล — every trip, filtered, in the columns of the customer's file (redesign 2026-10).
@@ -125,7 +125,7 @@ export default function DataView({ onOpenJob }) {
           <tbody>
             {data.rows.map((t) => (
               <tr key={t.id} className="border-b border-line-soft hover:bg-ground">
-                <td className="px-3 py-2.5 font-medium whitespace-nowrap sticky left-0 bg-white">{t.driver_name}</td>
+                <td className="px-3 py-2.5 font-medium whitespace-nowrap sticky left-0 bg-white">{riderLabel(t.driver_name)}</td>
                 <td className="px-3 py-2.5 whitespace-nowrap">{t.trip_date || '—'}</td>
                 <td className="px-3 py-2.5 whitespace-nowrap">{t.time_band || '—'}</td>
                 <td className="px-3 py-2.5 whitespace-nowrap">{t.service_type || '—'}</td>
