@@ -304,7 +304,8 @@ class Allocator:
         order = self._draw_order(wheel)
         for kind, only_first in [(k, True) for k in order] + [(k, False) for k in order]:
             free = [n for n in self.pool.get((wheel, kind), [])
-                    if n not in self.used and (n in self.first or not only_first)]
+                    if n not in self.used and (n in self.first or not only_first)
+                    and self._room(n, category, wheel) > 0]
             if free:
                 name = self.rng.choice(free)
                 self.used.add(name)

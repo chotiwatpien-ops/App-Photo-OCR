@@ -180,8 +180,15 @@ job = next(r["job_id"] for r in after.values() if r["date_from"] == W51[0] and r
            and r["status"] == "done")
 folder = db.get_job(job)["drive_folder_id"]
 waiting = add_many(job, folder, "Saver Bike", 2, "2026-12-15")
-_f, res3 = round_()
-check("แถวในคิวตรวจไม่ถูกนับ และไม่ดันงานอื่นออก", counts(W51)[0]["2 W Saver"] == T and not res3["weeks"], counts(W51))
+full, was = db.get_job(job)["driver_name"], rows()
+round_()
+now = rows()
+check("แถวในคิวตรวจไม่ถูกนับ และไม่ดันงานอื่นออกจากวีค", counts(W51)[0]["2 W Saver"] == T
+      and all(now[i]["date_from"] == was[i]["date_from"] for i in was), counts(W51))
+check("สองแถวนั้นทำให้ไรเดอร์มี 23 งาน: ส่งต่อให้คนที่ว่าง งานอื่นไม่ขยับ",
+      {i for i in was if now[i]["driver_name"] != was[i]["driver_name"]} == set(waiting)
+      and sum(r["driver_name"] == full and r["date_from"] == W51[0] and r["status"] == "done"
+              for r in now.values()) == 21)
 with db.engine.begin() as c:
     c.execute(update(db.trips).where(db.trips.c.id.in_(waiting)).values(committed=1))
 round_()

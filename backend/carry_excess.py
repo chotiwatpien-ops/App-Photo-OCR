@@ -163,7 +163,7 @@ def apply(drive, wk, d_from, d_to, excess, log=print):
     # the carried rows take dates inside the week they now belong to, spread in driven order
     new_day = {r["id"]: day for r, day in redate_to_week.spread(rows_all, n_from, n_to)}
     pics = db.drive_ids_for_trips(list(new_day))
-    alloc, jobs = rider_quota.allocator(drive, wk.next_id, n_from, n_to, log=log), {}
+    alloc, jobs = rider_quota.allocator(drive, wk.next_id, n_from, n_to, placing=pics.values(), log=log), {}
     for group, items in excess.items():
         for r, j in items:
             rider = j["driver_name"]

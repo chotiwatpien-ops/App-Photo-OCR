@@ -16,10 +16,12 @@ from sqlalchemy import insert, select                            # noqa: E402
 
 import carry_back                                                # noqa: E402
 import carry_excess                                              # noqa: E402
+import close_week                                                # noqa: E402
 import config                                                    # noqa: E402
 import db                                                        # noqa: E402
 import file_after_read as far                                    # noqa: E402
 import free_dup_seats                                            # noqa: E402
+import rider_quota                                               # noqa: E402
 import settle_weeks                                              # noqa: E402
 from memory_drive import MemoryDrive                             # noqa: E402
 
@@ -205,6 +207,125 @@ config.WEEK_QUOTA = {}
 before = where()
 settle(d)
 check("❗ โควตาพิเศษที่สั่งไว้หนึ่งรอบ รอบปกติถัดไปไม่รื้อ", where() == before and held_by(W52)[A] == Q + 1, dict(held_by(W52)))
+
+
+# --- found by the review of 2026-12-30 ---------------------------------------------------------------------
+def break_once(owner, name):
+    """The next call fails, as a dropped connection does; the ones after it work."""
+    real = getattr(owner, name)
+
+    def once(*a, **k):
+        setattr(owner, name, real)
+        raise RuntimeError("หลุดกลางทาง")
+    setattr(owner, name, once)
+
+
+def attempt(fn, *a, **k):
+    try:
+        fn(*a, **k)
+        return ""
+    except RuntimeError as e:
+        return str(e)
+
+
+def carry_out(d, target):
+    return attempt(lambda: carry_excess.carry(d, "inbox", *W51, carry_excess.excess_rows(*W51, target)[0],
+                                              log=lambda *_: None))
+
+
+def bring_back(d):
+    wid = next(f["id"] for f in d.list_folders("inbox") if f["name"] == FOLDER[W51])
+    return attempt(carry_back.apply, d, wid, None, *W51, "2 W Saver", carry_back.candidates(*W51, "2 W Saver"),
+                   log=lambda *_: None)
+
+
+def job_in(week, rider, group="2 W Saver"):
+    return next(j for j in db.jobs_by_week()[week] if j["driver_name"] == rider and j["category"] == group)
+
+
+def set_rows(ids, **fields):
+    with db.engine.begin() as c:
+        c.execute(db.trips.update().where(db.trips.c.id.in_(ids)).values(**fields))
+
+
+d = world(5, [(W51, "2 W Saver", A, 6), (W52, "2 W Saver", A, Q - 1)], names=(A,))
+break_once(db, "move_trips_to_job")
+first, second = carry_out(d, 5), carry_out(d, 5)
+check("❗ ฐานข้อมูลหลุดหลังย้ายรูปไปแล้ว: รอบถัดไปลงได้ รูปของงานเองไม่กินที่นั่งตัวเอง",
+      first and not second and held_by(W52) == {A: Q} and sound(d, 5 + Q), (first, second, dict(held_by(W52))))
+
+d = world(Q, [(W51, "2 W Saver", A, Q), (W51, "2 W Saver", B, 1)])
+carry_out(d, Q)
+break_once(db, "move_trips_to_job")
+bring_back(d)
+bring_back(d)
+check("❗ ขาดึงกลับหลุดกลางทาง: รอบถัดไปรูปกับแถวอยู่คนเดียวกัน", not held_by(W52) and sound(d, Q + 1)
+      and max(held_by(W51).values()) <= Q, dict(held_by(W51)))
+
+d = world(100, [(W52, "2 W Saver", A, Q + 1), (W52, "2 W Saver", B, Q - 1)], names=(A, B))
+break_once(db, "move_trips_to_job")
+res = settle(d)
+check("เกลี่ยงานหลุดกลางทาง: รูปกลับไปอยู่กับแถว และบอกในหน้าเว็บ", res["issues"] and sound(d, 2 * Q), res["issues"])
+res = settle(d)
+check("❗ รอบถัดไปเกลี่ยต่อจนครบ", held_by(W52) == {A: Q, B: Q} and not res["issues"] and sound(d, 2 * Q),
+      (dict(held_by(W52)), res["issues"]))
+
+d = world(100, [(W52, "2 W Saver", A, Q - 1), (W52, "2 W Saver", B, 2)])
+j = job_in(W52, A)
+halves = [add(d, j["id"], j["drive_folder_id"], 991, W52, "2 W Saver", committed=0),
+          add(d, j["id"], j["drive_folder_id"], 992, W52, "2 W Saver", status="pending", committed=0)]
+set_rows(halves[:1], kind="top")
+set_rows(halves[1:], kind="bottom")
+settle(d)
+check("❗ รูปครึ่งบน/ล่างที่ยังไม่จับคู่ ไม่ถูกแยกจากกัน",
+      {r["driver_name"] for r in rows() if r["id"] in halves} == {A})
+
+d = world(100, [(W52, "2 W Saver", A, Q - 1), (W52, "2 W Saver", B, 2)])
+j = job_in(W52, A)
+for k in range(3):
+    add(d, j["id"], j["drive_folder_id"], 993 + k, W52, "2 W Saver", status="error", committed=0)
+set_rows([r["id"] for r in rows() if r["driver_name"] == A and r["status"] == "done"][1:], status="error", committed=0)
+res = settle(d)
+check("เกินเพราะรูปที่อ่านไม่สำเร็จ: ไม่เงียบ", any(k == f"quota:{W52[0]}" for k, _t, _m in res["issues"]), res["issues"])
+
+d = world(5, [(W51, "2 W Saver", B, 6), (W52, "2 W Saver", A, Q), (W52, "2 W Saver", B, Q)], names=(A, B))
+fid = job_in(W52, A)["drive_folder_id"]
+group_dir, label = d.folders[fid]
+d.folders[fid] = (d.ensure_folder(group_dir, "Admin X"), label)
+said = carry_out(d, 5)
+check("❗ ชื่อที่เต็มแล้วแต่โฟลเดอร์อยู่ผิดที่ ไม่ถูกจับมาใช้เป็นชื่อใหม่", max(held_by(W52).values()) <= Q and said,
+      dict(held_by(W52)))
+
+d = world(100, [(W52, "2 W Saver", A, Q + 1), (W52, "2 W Saver", B, 1)])
+set_rows([r["id"] for r in rows()], customer_image="x.jpg")
+config.WEEK_QUOTA = {"2 W Saver": Q + 2}
+settle(d)
+config.WEEK_QUOTA = {}
+check("รอบแรกที่สั่งโควตาพิเศษ ไม่เขียนทับแถวใคร", not any(r["note"] for r in rows()))
+config.WEEK_QUOTA = {"2 W Saver": Q}
+settle(d)
+config.WEEK_QUOTA = {}
+check("สั่งรอบใหม่ด้วยโควตาปกติ แก้ค่าที่เคยใส่ผิดได้", max(held_by(W52).values()) <= Q, dict(held_by(W52)))
+
+d = world(5, [(W51, "2 W Saver", A, 6), (W52, "2 W Saver", A, Q - 1), (W52, "2 W Saver", B, 3)])
+carry_out(d, 5)
+carried = max(r["id"] for r in rows() if carry_back.carried_note(*W52) in (r["note"] or ""))
+j = job_in(W52, A)
+extra = add(d, j["id"], j["drive_folder_id"], 995, W52, "2 W Saver")
+set_rows([r["id"] for r in rows() if r["id"] != carried and r["driver_name"] == A], customer_image="y.jpg")
+settle_target, config.WEEKLY_TARGET_PER_GROUP = config.WEEKLY_TARGET_PER_GROUP, 100
+rider_quota.even(d, "inbox", *W52, log=lambda *_: None)
+bring_back(d)
+config.WEEKLY_TARGET_PER_GROUP = settle_target
+check("งานที่ยกไปแล้วถูกเกลี่ยต่อ พอดึงกลับยังได้เจ้าของเดิม", held_by(W51) == {A: 6}, dict(held_by(W51)))
+
+d = world(100, [(W51, "2 W Saver", A, Q + 1), (W51, "2 W Saver", B, 1)])
+quota = next(c for c in close_week.preflight(*W51)["checks"] if c["key"] == "quota")
+check("❗ ปิดสัปดาห์: มีคนเกินโควตา ปุ่มปิดไม่ให้ผ่าน และบอกว่าใคร", quota["level"] == "block" and not quota["ok"]
+      and A in quota["detail"], quota)
+settle(d)
+quota = next(c for c in close_week.preflight(*W51)["checks"] if c["key"] == "quota")
+check("หลังรอบถัดไปเกลี่ยแล้ว ข้อนี้ผ่าน", quota["ok"], quota)
 
 print("\n" + ("ผ่านทั้งหมด ✅" if ok else "มีข้อที่ไม่ผ่าน ✗"))
 sys.exit(0 if ok else 1)

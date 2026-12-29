@@ -80,6 +80,8 @@ def preflight(d_from, d_to, today=None):
     # where they are, so without a line here nobody ever hears of them (W47 held one)
     untyped = sum(unknown.values())
     hold_jobs = file_after_read.holding_job_ids(d_from, d_to) if untyped else []
+    import rider_quota
+    over = rider_quota.over_quota(d_from, d_to)
     checks = [
         {"key": "pending", "level": "block", "ok": w["pending"] == 0,
          "label": "รูปที่ยังอ่านไม่เสร็จ (รวมที่รอผล batch)",
@@ -91,6 +93,11 @@ def preflight(d_from, d_to, today=None):
         {"key": "staged", "level": "block", "ok": keep == 0,
          "label": "แถวที่อ่านแล้ว รอลงโฟลเดอร์ (กลุ่มยังมีที่ว่าง)",
          "detail": f"{keep:,} แถว — รอรอบ ingest ถัดไปลงโฟลเดอร์ให้ก่อน" if keep else "ไม่มี"},
+        {"key": "quota", "level": "block", "ok": not over,
+         "label": "ไรเดอร์ที่มีงานเกินโควตาต่อสัปดาห์",
+         "detail": (" · ".join(over[:5]) + (f" และอีก {len(over) - 5} คน" if len(over) > 5 else "")
+                    + " — รอบ ingest ถัดไปย้ายส่วนเกินไปให้คนที่ว่าง ถ้าไม่มีใครว่างให้เพิ่มชื่อก่อน"
+                    if over else "ไม่มี")},
         {"key": "ingest", "level": "block", "ok": running is None,
          "label": "รอบ ingest ที่กำลังรัน",
          "detail": f"เริ่ม {running['started_at']} — รอให้จบก่อน" if running else "ไม่มี"},

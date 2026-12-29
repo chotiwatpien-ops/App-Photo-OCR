@@ -139,7 +139,8 @@ def apply(drive, this_week_id, next_exports_id, d_from, d_to, group, picked, log
         return listing[folder_id].get(name)
 
     replaced = None
-    alloc = rider_quota.allocator(drive, this_week_id, d_from, d_to, log=log)
+    pics = db.drive_ids_for_trips([r["id"] for r, _j in picked])
+    alloc = rider_quota.allocator(drive, this_week_id, d_from, d_to, placing=pics.values(), log=log)
     for r, nj in picked:
         home = target or home_job(r, d_from, d_to, group)
         rider = (home or nj)["driver_name"]
@@ -149,7 +150,7 @@ def apply(drive, this_week_id, next_exports_id, d_from, d_to, group, picked, log
             continue
         job = target["id"] if target else rider_quota.job_of(dest, to, group, d_from, d_to, "committed", log)
         src = nj.get("drive_folder_id")
-        pic = find_in(src, r["file_name"]) if src else None
+        pic = pics.get(r["id"]) or (find_in(src, r["file_name"]) if src else None)
         if pic:
             drive.move_file(pic, dest)
             done["ย้ายรูปรวมร่างกลับ"] += 1
@@ -163,7 +164,8 @@ def apply(drive, this_week_id, next_exports_id, d_from, d_to, group, picked, log
                 drive.move_file(cid, replaced)
                 done["เก็บรูปลูกค้าสัปดาห์หน้าออก"] += 1
         m = SLIP_DAY_RE.search(r.get("note") or "")
-        fields = {"customer_image": None, "note": restored_note(r, d_from, d_to, group, nj["id"], rider_quota.handed_note(rider, to))}
+        fields = {"customer_image": None, "note": restored_note(r, d_from, d_to, group, nj["id"],
+                                                                rider_quota.handed_note(rider, to))}
         if m and d_from <= m.group(1) <= d_to:
             fields["trip_date"] = m.group(1)
         elif not (d_from <= (r.get("trip_date") or "") <= d_to):
@@ -229,12 +231,17 @@ def main(argv=None):
         return 1
     from ingest import export_week_folder
     next_exports = export_week_folder(drive, n_from)
-    total = Counter()
+    total, failed = Counter(), []
     for group, picked in plan.items():
         if picked:
-            total.update(apply(drive, this_week["id"], next_exports, a.d_from, a.d_to, group, picked,
-                               into=a.into))
+            try:
+                total.update(apply(drive, this_week["id"], next_exports, a.d_from, a.d_to, group, picked,
+                                   into=a.into))
+            except RuntimeError as e:       # a group with no seat left must not keep the others away
+                failed.append(f"{group}: {e}")
     print("\nทำแล้ว: " + " · ".join(f"{k} {v}" for k, v in total.most_common()))
+    if failed:
+        raise RuntimeError(" | ".join(failed))
     print(f"ขั้นต่อไป: ingest exports_only ของ {week_label(a.d_from)} แล้ว {week_label(n_from)}"
           f" (ชื่อสัปดาห์หน้า: {next_week_folder(a.week, a.d_from, a.d_to)})")
     return 0

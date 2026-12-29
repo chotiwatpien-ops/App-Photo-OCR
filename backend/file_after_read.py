@@ -87,8 +87,8 @@ def file_rows(drive, week_id, d_from, d_to, rows=None, target=None, log=print):
     if not rows:
         return {"filed": 0, "left": 0, "by_group": {}, "jobs": set(), "reasons": out}
     room = room_left(d_from, d_to, target)
-    alloc = rider_quota.allocator(drive, week_id, d_from, d_to, log=log)
     pics = db.drive_ids_for_trips([r["id"] for r in rows])
+    alloc = rider_quota.allocator(drive, week_id, d_from, d_to, placing=pics.values(), log=log)
     jobs_seen, by_group = set(), Counter()
     job_of, rows_of, notes, moves = {}, defaultdict(list), {}, []
     started = time.monotonic()
