@@ -27,6 +27,7 @@ GROUP_OF = {"Saver Bike": "2 W Saver", "Standard Bike": "2 W Standard",
             "Standard Car": "4 W Standard", "Saver Car": "4 W Standard"}
 DRIVE_DIR = "_ตรวจสัปดาห์"
 HALVES = "สองครึ่งเงินไม่ตรงกัน"
+MISREAD_KM = "งานซ้ำ-เลขจองเพี้ยน ระยะไม่ตรง"
 NO_FARE = "ไม่มี Passenger Fare"
 COLS = ["id", "ไรเดอร์", "กลุ่ม", "Service Type", "วันที่", "เวลา", "รหัสการจอง", "ค่ารอบ", "โบนัส", "Turbo",
         "ทิป", "ค่าทางด่วนคืน", "คุณได้รับ", "ผู้โดยสารจ่าย", "รวมค่าโดยสาร", "ระยะทาง", "จุดรับ", "จุดส่ง",
@@ -69,9 +70,12 @@ def audit(rows, pictures=None):
     # 1b. one trip under two readings of its code, misread where Grab wraps it (W46)
     import same_trip
     exact = {r["id"] for g in out["งานซ้ำ-รหัสการจอง"] for r in g}
-    out["งานซ้ำ-เลขจองอ่านเพี้ยน"] = [g for k, g in same_trip.groups(rows)
-                                    if k == same_trip.CODE and not {r["id"] for r in g} <= exact]
-    misread = {r["id"] for g in out["งานซ้ำ-เลขจองอ่านเพี้ยน"] for r in g}
+    near = [g for k, g in same_trip.groups(rows) if k == same_trip.CODE and not {r["id"] for r in g} <= exact]
+    out["งานซ้ำ-เลขจองอ่านเพี้ยน"] = [g for g in near if same_trip.same_distance(g)]
+    # the round and the approve buttons stop these since 2026-12-31. W51 had approved five by then,
+    # and Fiat keeps them: a warning, never a reason to hold the week
+    out[MISREAD_KM] = [g for g in near if not same_trip.same_distance(g)]
+    misread = {r["id"] for g in near for r in g}
     # 1c. one trip counted in this week and in another
     out["งานซ้ำ-ข้ามสัปดาห์"] = counted_twice_across(rows)
     # 2. equal in every column the customer sees, and no code to tell them apart
@@ -200,7 +204,7 @@ def main(argv=None):
     print(f"ตรวจ {week_label(a.d_from)} ({a.d_from}..{a.d_to})")
     print("\n".join(summary(rows, out)))
     # the repo is public: the log names rows by id and picture only, never a rider or a code
-    for sheet in ("งานซ้ำ-รหัสการจอง", "งานซ้ำ-เลขจองอ่านเพี้ยน", "เหมือนทุกช่อง-ไม่มีรหัสยืนยัน"):
+    for sheet in ("งานซ้ำ-รหัสการจอง", "งานซ้ำ-เลขจองอ่านเพี้ยน", MISREAD_KM, "เหมือนทุกช่อง-ไม่มีรหัสยืนยัน"):
         for g in out[sheet][:15]:
             print(f"    {sheet}:", " | ".join(f"#{r['id']} {r.get('customer_image') or '-'} ฿{r.get('base_fare')}" for r in g))
     data = build_xlsx(rows, out, a.d_from)

@@ -1310,8 +1310,13 @@ def counted_elsewhere(c, rows, week, earlier=False):
     return match_counted(rows, counted_candidates(c, rows, week, earlier))
 
 
+PLACE_HEAD, CODE_END = 8, 5      # letters counted_candidates holds together
+
+
 def counted_candidates(c, rows, week, earlier=False):
-    """The counted rows of other weeks that could be one of `rows`: one query, nothing else, so a
+    """The counted rows of other weeks that could be one of `rows`: the same code, or the same fare
+    with the distance read alike, or with one place and one end of the code alike (a place alone
+    fetched eight times the rows, every round, for no repeat more). One query, nothing else, so a
     caller can let go of the connection before matching. A whole week's matching took Render
     minutes, the transaction sat open meanwhile, and the server dropped it: the close plan of W50
     failed twice on its COMMIT (2026-12-19)."""
@@ -1319,48 +1324,37 @@ def counted_candidates(c, rows, week, earlier=False):
     if not codes:
         return []
     other = jobs.c.date_from < week[0] if earlier else jobs.c.date_from != week[0]
+    place = or_(*(func.substr(trips.c[f], 1, PLACE_HEAD).in_({r[f][:PLACE_HEAD] for r in rows if r[f]})
+                  for f in ("pickup_text", "dropoff_text")))
+    code = trips.c.booking_code
+    ends = or_(func.substr(code, 1, CODE_END).in_({x[:CODE_END] for x in codes}),
+               func.substr(code, func.length(code) - CODE_END + 1).in_({x[-CODE_END:] for x in codes}))
     return [dict(t) for t in c.execute(
         select(trips.c.id, trips.c.file_name, trips.c.booking_code, trips.c.base_fare, trips.c.net_earnings,
                trips.c.distance_km, trips.c.pickup_text, trips.c.dropoff_text, trips.c.trip_time,
                trips.c.customer_image, jobs.c.date_from)
         .select_from(trips.join(jobs, jobs.c.id == trips.c.job_id))
         .where(trips.c.committed == 1, other,
-               trips.c.booking_code.in_(codes)
+               code.in_(codes)
                | (trips.c.base_fare.in_({r["base_fare"] for r in rows if r["base_fare"] is not None})
-                  & trips.c.distance_km.in_({r["distance_km"] for r in rows if r["distance_km"] is not None})))
+                  & (trips.c.distance_km.in_({r["distance_km"] for r in rows if r["distance_km"] is not None})
+                     | (place & ends))))
         .order_by(trips.c.id)).mappings().all()]
 
 
 def match_counted(rows, counted):
-    """counted_elsewhere's answer from counted_candidates' rows, without the database.
-
-    same_trip's CODE needs the same base fare and, when both rows have one, the same distance, so a
-    row is only held against the candidates of its own fare and distance (or with no distance).
-    Held against every candidate of its fare, a week of 4,410 rows ran into millions of checks."""
+    """counted_elsewhere's answer from counted_candidates' rows, without the database. Held against
+    every candidate of its fare, a week of 4,410 rows ran into millions of checks, hence the index."""
     import same_trip
-    by_key, by_fare, by_trip, no_km = {}, {}, {}, {}
+    by_key, index = {}, same_trip.Index(counted)
     for t in counted:
         by_key.setdefault(trip_key(t), t)
-        if t["base_fare"] is None:
-            continue
-        fare = round(t["base_fare"], 2)
-        by_fare.setdefault(fare, []).append(t)
-        if t["distance_km"] is None:
-            no_km.setdefault(fare, []).append(t)
-        else:
-            by_trip.setdefault((fare, round(t["distance_km"], 2)), []).append(t)
     out = {}
     for r in rows:
         if not r["booking_code"]:
             continue
         twin = by_key.get(trip_key(r))
-        near = None
-        if not twin and r["base_fare"] is not None:
-            fare = round(r["base_fare"], 2)
-            pool = (by_fare.get(fare, ()) if r["distance_km"] is None else
-                    sorted(by_trip.get((fare, round(r["distance_km"], 2)), []) + no_km.get(fare, []),
-                           key=lambda t: t["id"]))
-            near = next((t for t in pool if same_trip.kind(r, t) == same_trip.CODE), None)
+        near = None if twin else next((t for t in index.near(r) if same_trip.kind(r, t) == same_trip.CODE), None)
         if twin or near:
             out[r["id"]] = (twin or near, bool(twin))
     return out

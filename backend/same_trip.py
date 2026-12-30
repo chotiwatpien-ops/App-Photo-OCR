@@ -6,8 +6,8 @@ at the break: W46 (Fiat 2026-11-11) approved A-AWRFU6TGWWTFAV twice, read once a
 '…TGWTFAV' and once as '…TGWWWTFAV', ฿38 counted twice. Two kinds of evidence say "same trip"
 without an exact code:
 
-    code    codes at most two letters apart, same base fare, same distance — strong enough to
-            block closing the week
+    code    codes at most two letters apart or one cut short, same base fare, and a witness: the
+            same distance, or the same pick-up and drop-off
     route   same pick-up, drop-off, distance and base fare (and clock time when both have one) —
             a regular commute can repeat this, so a person decides
 
@@ -17,7 +17,7 @@ import re
 
 SUSPECT = "สงสัยว่าซ้ำ"
 CODE, ROUTE = "code", "route"
-REASON = {CODE: "เลขจองต่างกันไม่เกิน 2 ตัว ค่ารอบและระยะทางตรงกัน",
+REASON = {CODE: "เลขจองเกือบเหมือนกันหรืออ่านไม่ครบ ค่ารอบตรงกัน และระยะทางหรือจุดรับส่งตรงกัน",
           ROUTE: "จุดรับ จุดส่ง ระยะทาง และค่ารอบตรงกัน"}
 _FOLD = str.maketrans({"O": "0", "Q": "0", "I": "1", "L": "1"})
 # A Grab code is 'A-' and 14 random letters. Two different trips whose codes sit two letters apart
@@ -25,9 +25,16 @@ _FOLD = str.maketrans({"O": "0", "Q": "0", "I": "1", "L": "1"})
 # codes like A-VRF00019 / A-VRF00020) are not compared this way.
 MIN_CODE = 12
 # The reader sometimes stops at that line break: 'A-AWBF7H4W' or 'A-AW6NO6QV...' (W46 had 24, W47
-# 54). Such a cut code is the full code it starts, when at least this much of it survived and the
-# fare and a distance on both rows agree.
+# 54). Such a cut code is the full code it starts, or another code cut at the same letter, when at
+# least this much of it survived.
 MIN_CUT = 8
+# The code never decides alone: from W46 to W53 over a hundred pairs of different trips had codes two
+# letters apart. The distance was the only witness until W51 (2026-12-31) counted 17 trips twice: the
+# phone's clock covers it on a scrolled slip and the reader guesses. Both places are printed in the
+# clear; of those weeks' 2,300 pairs of codes up to three letters apart, none with the same two
+# places was two trips.
+PLACE_LETTERS = 15
+MIN_PLACE = 5
 
 
 def fold(code) -> str:
@@ -38,13 +45,28 @@ def _place(text) -> str:
     return re.sub(r"\s+", " ", (text or "").lower()).strip()[:30]
 
 
+def _letters(text) -> str:
+    """A place's letters and digits. Spaces, marks and Thai vowel signs go: the reader varies there."""
+    return re.sub(r"[\W_]+", "", (text or "").lower())[:PLACE_LETTERS]
+
+
+def _same_place(a, b) -> bool:
+    a, b = sorted((_letters(a), _letters(b)), key=len)
+    return len(a) >= MIN_PLACE and b.startswith(a)
+
+
+def _same_places(a, b) -> bool:
+    return (_same_place(a.get("pickup_text"), b.get("pickup_text"))
+            and _same_place(a.get("dropoff_text"), b.get("dropoff_text")))
+
+
 def _eq(a, b) -> bool:
     return a is not None and b is not None and abs(a - b) < 0.005
 
 
 def _close(a, b, most=2) -> bool:
     """Edit distance between a and b is at most `most`."""
-    if abs(len(a) - len(b)) > most:
+    if abs(len(a) - len(b)) > most or len(set(a) ^ set(b)) > 2 * most:    # an edit changes two letters at most
         return False
     prev = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
@@ -64,11 +86,14 @@ def kind(a, b):
         return None
     ka, kb = a.get("distance_km"), b.get("distance_km")
     ca, cb = fold(a.get("booking_code")), fold(b.get("booking_code"))
-    if (len(ca) >= MIN_CODE and len(cb) >= MIN_CODE and _close(ca, cb)
-            and (ka is None or kb is None or _eq(ka, kb))):
-        return CODE
     cut, whole = sorted((ca, cb), key=len)
-    if MIN_CUT <= len(cut) < MIN_CODE <= len(whole) and whole.startswith(cut) and _eq(ka, kb):
+    if len(cut) >= MIN_CODE:
+        if (ka is None or kb is None or _eq(ka, kb)) and _close(ca, cb):
+            return CODE
+        if _same_places(a, b) and _close(ca, cb, 3):
+            return CODE
+    elif (len(cut) >= MIN_CUT and (whole == cut or len(whole) >= MIN_CODE and whole.startswith(cut))
+            and (_eq(ka, kb) or _same_places(a, b))):
         return CODE
     ta, tb = a.get("trip_time"), b.get("trip_time")
     pa, da = _place(a.get("pickup_text")), _place(a.get("dropoff_text"))
@@ -76,6 +101,42 @@ def kind(a, b):
             and da == _place(b.get("dropoff_text")) and (not ta or not tb or ta == tb)):
         return ROUTE
     return None
+
+
+def same_distance(rows) -> bool:
+    """Some two of these rows read the same distance, or one has none to compare."""
+    kms = [r.get("distance_km") for r in rows]
+    return None in kms or len({round(k, 2) for k in kms}) < len(kms)
+
+
+class Index:
+    """Rows filed by what kind() needs two of them to share (the fare, and the distance or the
+    pick-up), so a week is held against years of trips without comparing every pair of one fare."""
+
+    def __init__(self, rows):
+        self._by = {}
+        for r in rows:
+            if r.get("base_fare") is not None:
+                fare = round(r["base_fare"], 2)
+                for shelf in ((fare,), *self._shelves(r, fare)):
+                    self._by.setdefault(shelf, []).append(r)
+
+    @staticmethod
+    def _shelves(r, fare):
+        km, place = r.get("distance_km"), _letters(r.get("pickup_text"))
+        yield fare, "km", None if km is None else round(km, 2)
+        if len(place) >= MIN_PLACE:
+            yield fare, "from", place[:MIN_PLACE]
+
+    def near(self, row):
+        """The rows kind() may call the same trip as `row`, by id."""
+        if row.get("base_fare") is None:
+            return []
+        fare = round(row["base_fare"], 2)
+        shelves = ([(fare,)] if row.get("distance_km") is None        # any distance agrees with none
+                   else [(fare, "km", None), *self._shelves(row, fare)])
+        found = {r["id"]: r for s in shelves for r in self._by.get(s, ())}
+        return [found[i] for i in sorted(found)]
 
 
 def find_twin(row, others):
@@ -91,19 +152,17 @@ def find_twin(row, others):
 def groups(rows):
     """[(kind, [rows])] of rows that are one trip. CODE groups join rows by CODE evidence only, so
     a row that merely shares a route never lands in a "counted twice" group; ROUTE groups join the
-    remaining ROUTE pairs. Rows are compared within the same base fare only, so a week of several
-    thousand stays quick."""
-    by_fare = {}
-    for r in rows:
-        if r.get("base_fare") is not None:
-            by_fare.setdefault(round(r["base_fare"], 2), []).append(r)
-    edges = {CODE: [], ROUTE: []}
-    for same in by_fare.values():
-        for i, a in enumerate(same):
-            for b in same[i + 1:]:
-                k = kind(a, b)
-                if k:
-                    edges[k].append((a, b))
+    remaining ROUTE pairs."""
+    index, edges, seen = Index(rows), {CODE: [], ROUTE: []}, set()
+    for a in rows:
+        for b in index.near(a):
+            pair = frozenset((a["id"], b["id"]))
+            if len(pair) < 2 or pair in seen:
+                continue
+            seen.add(pair)
+            k = kind(a, b)
+            if k:
+                edges[k].append((a, b))
     out = []
     code_of = {}
     for k in (CODE, ROUTE):

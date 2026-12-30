@@ -82,8 +82,8 @@ function PairCard({ p, children }) {
   )
 }
 
-/** Approved trips with the same route, distance and fare: a regular commute, or one trip counted
- *  twice under two codes. Only a person looking at the slips can tell. */
+/** Approved trips with the same route and fare: a regular commute, or one trip counted twice under
+ *  two codes. Only a person looking at the slips can tell. */
 function SameRoute({ group, busy, onChecked }) {
   const first = group[0] || {}
   return (
@@ -118,7 +118,9 @@ function Verdict({ d, onQueue }) {
     ? ['danger', `ไฟล์ลูกค้ามีเที่ยวที่นับสองครั้ง ${fmt(twice)} เที่ยว`, 'แจ้งผู้ดูแลระบบ ห้ามส่งไฟล์สัปดาห์นี้จนกว่าจะแก้']
     : decide
       ? ['warn', `รอคนตัดสิน ${fmt(decide)} เที่ยว`, 'เที่ยวเหล่านี้ยังไม่อยู่ในไฟล์ลูกค้า ดูรูปคู่กันแล้วตัดสินในคิวตรวจ']
-      : ['ok', 'เรียบร้อย ไม่มีเที่ยวไหนนับซ้ำ', 'ไม่มีอะไรต้องทำในหน้านี้']
+      : suspect
+        ? ['warn', `อาจมีเที่ยวที่นับสองครั้ง ${fmt(suspect)} ชุด`, 'เปิดรูปดูด้านล่าง ถ้าเลขจองในรูปตรงกันคือเที่ยวเดียวกัน']
+        : ['ok', 'เรียบร้อย ไม่มีเที่ยวไหนนับซ้ำ', 'ไม่มีอะไรต้องทำในหน้านี้']
   const box = { ok: 'bg-ok-bg text-ok-ink', warn: 'bg-warn-bg text-warn-ink', danger: 'bg-danger-bg text-danger-ink' }[tone]
   return (
     <section aria-label="ผลตรวจ" className={`rounded-xl px-4 py-4 sm:px-5 flex flex-wrap items-center gap-x-6 gap-y-3 ${box}`}>
@@ -126,8 +128,8 @@ function Verdict({ d, onQueue }) {
         <p className="text-xl font-semibold">{head}</p>
         <p className="text-sm">{body}</p>
         <p className="text-sm mt-1.5 opacity-90">
-          ตรวจแล้ว: เที่ยวที่อนุมัติ {fmt(d.approved)} เที่ยว {twice ? `นับซ้ำ ${fmt(twice)} ชุด` : 'ไม่มีเที่ยวไหนนับสองครั้ง'}
-          {suspect ? ` · เส้นทาง ระยะ ยอดตรงกัน ${fmt(suspect)} ชุด ควรเปิดรูปดู (อาจเป็นคนนั่งเส้นทางประจำ)` : ''}
+          ตรวจแล้ว: เที่ยวที่อนุมัติ {fmt(d.approved)} เที่ยว {twice ? `นับซ้ำ ${fmt(twice)} ชุด` : suspect ? '' : 'ไม่มีเที่ยวไหนนับสองครั้ง'}
+          {suspect ? ` · เส้นทางและยอดตรงกัน ${fmt(suspect)} ชุด ควรเปิดรูปดู` : ''}
           {waiting ? ` · ยังรออ่านอีก ${fmt(waiting)} รูป ตัวเลขอาจเปลี่ยน` : ''}
         </p>
       </div>
@@ -481,8 +483,8 @@ export default function DupAlbums({ onGo }) {
       )}
 
       {d.suspect.length > 0 && (
-        <Section title={`เส้นทาง ระยะ ยอดตรงกัน ${fmt(d.suspect.length)} ชุด`}
-          sub="ทุกเที่ยวในชุดอนุมัติแล้วและนับในไฟล์ลูกค้า มักเป็นคนนั่งเส้นทางประจำ ดูรูปแล้วถ้าเลขจองต่างกันเป็นคนละเที่ยว กด “ดูแล้ว ไม่ซ้ำ” ถ้าเป็นเที่ยวเดียวกัน แจ้งผู้ดูแลระบบ">
+        <Section title={`เส้นทางและยอดตรงกัน ${fmt(d.suspect.length)} ชุด`}
+          sub="ทุกเที่ยวในชุดอนุมัติแล้วและนับในไฟล์ลูกค้า อาจเป็นเที่ยวเดียวกันที่อ่านเลขจองเพี้ยน หรือคนนั่งเส้นทางประจำ ดูเลขจองในรูป ถ้าต่างกันเป็นคนละเที่ยว กด “ดูแล้ว ไม่ซ้ำ” ถ้าเป็นเที่ยวเดียวกัน แจ้งผู้ดูแลระบบ">
           <ul className="grid gap-3 md:grid-cols-2">
             {d.suspect.map((g) => (
               <SameRoute key={g.map((r) => r.trip_id).join(',')} group={g} busy={busy} onChecked={checked} />

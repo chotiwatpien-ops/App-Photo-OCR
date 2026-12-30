@@ -345,9 +345,9 @@ def counted_twice(d_from, d_to):
 
     The customer's file is the approved rows, so an empty second list is the proof that no trip
     in it is paid twice. Counted twice = the same db.trip_key, or same_trip's CODE evidence (a
-    code misread by a letter or two at the line break, W46). The third list is same_trip's ROUTE
-    evidence: same route, distance and fare, which a person has to look at; a group a person
-    marked as different trips (db.mark_checked) is left out."""
+    code misread by a letter or two at the line break, W46) at one distance. The third list a person
+    has to look at: CODE evidence whose distances differ, and same_trip's ROUTE evidence; a group a
+    person marked as different trips (db.mark_checked) is left out."""
     import same_trip
     t, j = db.trips.c, db.jobs.c
     with db.engine.begin() as c:
@@ -368,7 +368,7 @@ def counted_twice(d_from, d_to):
         ids = [r["id"] for r in g]
         if set(ids) <= exact:
             continue
-        if k == same_trip.CODE:
+        if k == same_trip.CODE and same_trip.same_distance(g):
             twice.append(ids)
         elif db.group_key(ids) not in checked:
             suspect.append(ids)
