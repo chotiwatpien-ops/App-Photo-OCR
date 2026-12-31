@@ -233,6 +233,9 @@ def parse_forced(text):
     return out
 
 
+WHOLE_LEFT = "ข้อมูลครบทั้งเที่ยวในรูปเดียว แต่ระบบยังนับเป็นครึ่งรูป"
+
+
 def analyse(albums, data, workers, cache=None, known_md5=None, forced=None):
     """cache: optional dict-like {md5: info} of earlier inspect() results — a half left in the
     pool is looked at again every run, and the OCR verdict for the same bytes never changes.
@@ -311,6 +314,7 @@ def analyse(albums, data, workers, cache=None, known_md5=None, forced=None):
             wheels, tier = None, None
         return target_category(wheels, tier, album_name)
 
+    waiting = []
     for alb in albums:
         items = [(img["name"], info[img["id"]]) for img in alb["_keep"] if info.get(img["id"])]
         by_name = {img["name"]: img for img in alb["_keep"]}
@@ -370,11 +374,28 @@ def analyse(albums, data, workers, cache=None, known_md5=None, forced=None):
                         x["target"] = CATEGORY_FALLBACK.get(majority, majority)
                         x["target_from"] = "อัลบั้มเดียวกัน"
         report["albums"].append(entry)
+        waiting += [(left, by_name[left["file"]], d[left["file"]]) for left in entry["leftovers"]]
+
+    def complete(item):
+        """Mark a leftover that shows a whole trip by itself, so nobody waits for its other half
+        in silence. The answer is saved with a fresh reading, so later rounds need not look."""
+        left, img, i = item
+        if "holds_trip" not in i:
+            try:
+                i["holds_trip"] = pairing.holds_trip(data[img["id"]])
+            except Exception as e:  # noqa: BLE001 — a picture we cannot read claims nothing
+                report["errors"].append(f"ดูว่ารูปค้างครบทั้งเที่ยวไหมไม่ได้ {img['name']}: {str(e)[:120]}")
+                return
+        if i["holds_trip"]:
+            left.update(whole=True, why=WHOLE_LEFT)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        list(ex.map(complete, waiting))
     t = {"n_images": sum(a["n_images"] for a in report["albums"]),
          "n_duplicates": len(report["duplicates"]),
          "n_long": sum(len(a["long"]) for a in report["albums"]),
          "n_pairs": sum(len(a["pairs"]) for a in report["albums"]),
-         "n_leftover": sum(len(a["leftovers"]) for a in report["albums"])}
+         "n_leftover": sum(len(a["leftovers"]) for a in report["albums"]),
+         "n_whole_left": sum(1 for a in report["albums"] for x in a["leftovers"] if x.get("whole"))}
     halves = t["n_images"] - t["n_duplicates"] - t["n_long"]
     t["pair_rate"] = round(100 * 2 * t["n_pairs"] / halves) if halves else None
     report["totals"] = t
@@ -390,6 +411,8 @@ def render(report):
              f"จับคู่ได้ {t['n_pairs']} คู่" + (f" ({t['pair_rate']}% ของครึ่งรูป)" if t["pair_rate"] is not None else "")
              + f" · ค้าง {t['n_leftover']}" + (f" · ย้ายแล้ว {t['n_moved']}" if "n_moved" in t else "")
              + (f" · ยกไปสัปดาห์หน้า {t['n_carried']}" if t.get("n_carried") else ""), ""]
+    if t.get("n_whole_left"):
+        lines[-1:] = [f"⚠ ค้างทั้งที่ข้อมูลครบทั้งเที่ยว {t['n_whole_left']} รูป", ""]
     for a in report["albums"]:
         lines.append(f"[{a['week']} / {a['group']}] {a['album']}: {a['n_images']} รูป · ซ้ำ {a['n_duplicates']} · "
                      f"ยาว {len(a['long'])} · คู่ {len(a['pairs'])} · ค้าง {len(a['leftovers'])}")

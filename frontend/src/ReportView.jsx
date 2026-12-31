@@ -122,6 +122,7 @@ export default function ReportView() {
   if (!r) return <p className="text-muted">กำลังโหลดสรุปงาน…</p>
   if (!r.week) return <p className="text-muted">ยังไม่มีงานให้สรุป</p>
 
+  const stuck = r.whole_left || []
   const everyone = r.groups.flatMap((g) => g.rows)
   const toggle = (k) => setOpen((o) => ({ ...o, [k]: !o[k] }))
   const W = wk(r.label)
@@ -163,6 +164,18 @@ export default function ReportView() {
         {saving && <span role="status" className="text-sm text-muted">{saving}</span>}
         </div>
       </div>
+
+      {stuck.length > 0 && (
+        <section role="alert" data-capture-skip className="rounded-xl border border-warn bg-warn-bg text-warn-ink px-4 py-3 text-sm leading-relaxed">
+          <p className="font-semibold">
+            มีรูปค้าง {fmt(stuck.reduce((n, a) => n + a.pictures, 0))} รูปที่เห็นข้อมูลครบทั้งเที่ยวแล้ว แต่ระบบยังรออีกครึ่ง
+          </p>
+          <ul className="mt-1">
+            {stuck.map((a) => <li key={a.album}>{a.album}: {fmt(a.pictures)} รูป</li>)}
+          </ul>
+          <p className="mt-1">เปิดรูปในอัลบั้มนี้ดู ถ้าเป็นสลิปเต็มไม่ต้องขอรูปเพิ่มจาก Admin ให้แจ้งคนดูแลระบบ</p>
+        </section>
+      )}
 
       <div className="grid gap-3 md:grid-cols-3">
         {SERVICES.map((s) => <ServiceCard key={s} service={s} rows={everyone} target={r.target} />)}

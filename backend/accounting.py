@@ -192,8 +192,9 @@ def _copies(albums):
 
 
 def _leftovers(d_from, d_to, albums, earlier):
-    """{album: [file, ...]} half pictures still unpaired, from the latest pool run that saw each
-    album in each week folder (a closed week's pool is not scanned again, so its last word stays).
+    """{album: [(file, shows a whole trip), ...]} pictures still unpaired, from the latest pool
+    run that saw each album in each week folder (a closed week's pool is not scanned again, so its
+    last word stays).
 
     Also an album placed in this week's folder that has no trip yet: every picture it holds so far
     is waiting for its other half, and without this line it would not be on the report at all."""
@@ -217,7 +218,7 @@ def _leftovers(d_from, d_to, albums, earlier):
             a, week = canon(e["album"].strip()), rng[0].isoformat()
             first[a] = min(week, first.get(a, week))
             if a in albums or (d_from <= week <= d_to and a not in earlier):
-                out[a] += [x.get("file") for x in e.get("leftovers") or []]
+                out[a] += [(x.get("file"), bool(x.get("whole"))) for x in e.get("leftovers") or []]
     filed_from = _first_week({a for a in out if a not in albums})   # the rest of it was filed earlier
     return {a: f for a, f in out.items()
             if f and (a in albums or (first[a] >= d_from and filed_from.get(a, d_from) >= d_from))}
@@ -278,7 +279,7 @@ def build(d_from, d_to):
     acc = collections.defaultdict(lambda: {
         "full": 0, "half": 0, "unknown": 0, "used_here": collections.Counter(), "used_later": 0,
         "waiting": collections.Counter(), "bad": collections.Counter(),
-        "bad_pictures": collections.Counter(), "copy_full": 0, "copy_half": 0})
+        "bad_pictures": collections.Counter(), "whole_left": 0, "copy_full": 0, "copy_half": 0})
     items = []
     tags = collections.defaultdict(set)                     # album -> half tags of its pairs
     longs = collections.defaultdict(set)                    # album -> file names of its long pictures
@@ -348,9 +349,10 @@ def build(d_from, d_to):
                       "pictures": kind, "note": f"ซ้ำกับ {cp.get('same_as')}", "same_as_album": cp.get("same_as_album"),
                       "link": f"https://drive.google.com/file/d/{cp['drive_id']}/view" if cp.get("drive_id") else None})
     for a, files in left.items():
-        for f in files:
+        for f, whole in files:
             acc[a]["half"] += 1
             acc[a]["bad_pictures"][UNPAIRED] += 1
+            acc[a]["whole_left"] += whole
             items.append({"album": a, "why": unpaired_why, "file": f, "code": None, "amount": None,
                           "pictures": "ครึ่ง 1", "link": None, "note": ""})
 
@@ -381,7 +383,7 @@ def build(d_from, d_to):
             "read": final + v["waiting"][REVIEW] + v["waiting"][FILING] + dup_read + bad[DELETED]
                     + bad[VOIDED] + bad[SET_ASIDE],
             READING: v["waiting"][READING], REVIEW: v["waiting"][REVIEW], FILING: v["waiting"][FILING],
-            "ops": ops, "ops_gap": ops - jobs if ops is not None else None})
+            "whole_left": v["whole_left"], "ops": ops, "ops_gap": ops - jobs if ops is not None else None})
     albums.sort(key=lambda x: (x["admin"].lower(), x["album"]))
     admins = []
     for name in sorted({x["admin"] for x in albums}, key=str.lower):
@@ -460,7 +462,9 @@ def weekly(data):
     grand = total(everyone, "รวมทั้งหมด")
     return {"week": data["d_from"], "label": data["week"], "d_from": data["d_from"], "d_to": data["d_to"],
             "closed": data["closed"], "made_at": data["made_at"], "target": config.WEEKLY_TARGET_PER_GROUP,
-            "services": dict(grand["file"]), "groups": groups, "total": grand}
+            "services": dict(grand["file"]), "groups": groups, "total": grand,
+            "whole_left": [{"album": x["album"], "pictures": x["whole_left"]}
+                           for x in data["albums"] if x.get("whole_left")]}
 
 
 def album_report(data):

@@ -256,7 +256,8 @@ def ensure_theme(info, source):
 # r14: a whole tall slip is no longer taken for a lower half (TALL_BOTTOM_MAX), and a dark lower
 # half is no longer read through its white fare cards as a top.
 # r15: cut_top lands above the distance line, not under the status bar (date_bar_cut).
-READER = "r15"
+# r16: a whole trip is known by what it shows, not only by being taller than 0.36 (whole_trip).
+READER = "r16"
 
 # The status-bar clock: '19:56 น.' — hour and minute, a colon between, no digit touching it on
 # the left (the app writes '3.41 km' straight over the clock on a top half, and '314:56' is
@@ -489,6 +490,62 @@ def read_black_layout(im, rows=None):
             "numbers": sorted(set(seq) | {amount}), "seq": seq}
 
 
+# --- a whole trip that is not taller than 0.36 ----------------------------------------------------
+# The shape alone cannot tell a whole trip from a half. W51 left 30 whole slips in the pool at
+# 0.371-0.413 wide-over-tall, waiting for a partner that does not exist, and glued two more into
+# one row; the narrowest real half of the 13,115 paired in W51 and W52 is 0.436. What tells them
+# apart is what one picture opens and ends with: a top half carries the booking code and stops
+# before Grab's fee card is finished, a lower half has the fee card and no code.
+BOOKING = re.compile(r"\bA-?[A-Z0-9]{8,}")
+# The foot of the page. The app prints it in English on most phones; on a Thai one the OCR cannot
+# read it, and the fee card above it says the same.
+PAGE_FOOT = re.compile(r"your\s*experience|being\s*paid", re.IGNORECASE)
+SCREEN_MIN = 0.43    # a picture narrower than this is taller than any phone screen seen so far
+
+
+def _seq_of(rows):
+    """The figures of these rows, in reading order."""
+    return [float(x) for _y, _x, t in rows
+            for x in re.findall(r'(?<![\d.:])(\d{1,4}(?:\.\d{1,2})?)(?![\d:])', t.replace(",", ""))]
+
+
+def _fee_card_closed(seq):
+    """Grab's fee card printed to its last line: the passenger's total, the same total again as
+    the card's first line, the driver's income, and the difference (negative when Grab paid in).
+
+    The income must already stand twice above it, on its own card. Without that a trip whose
+    passenger paid what the driver earned closes on its income card: 47, 47, paid 47, fee 1."""
+    return any(a == b >= MIN_AMOUNT and inc >= MIN_AMOUNT and abs(abs(b - inc) - cut) <= 1
+               and _printed(seq[:i], inc) >= 2
+               for i, (a, b, inc, cut) in enumerate(zip(seq, seq[1:], seq[2:], seq[3:])))
+
+
+def _below_code(rows):
+    """The rows under the booking code, or None when the picture carries no code."""
+    at = next((y for y, _x, t in rows if BOOKING.search(t.replace(" ", ""))), None)
+    return None if at is None else [r for r in rows if r[0] > at]
+
+
+def whole_trip(rows):
+    """Does one picture run from the booking code to the end of the fare breakdown?"""
+    below = _below_code(rows)
+    return bool(below) and (_fee_card_closed(_seq_of(below)) or any(PAGE_FOOT.search(t) for _y, _x, t in below))
+
+
+def holds_trip(source):
+    """True when a picture left in the pool already shows the booking code and what the passenger
+    paid, so the trip could be read from it alone. Wider than whole_trip() on purpose: a top half
+    long enough to show the passenger's card is one of these and stays a half, but if it never
+    finds its partner a person has to hear about it."""
+    im = Image.open(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source).convert("RGB")
+    rows = _screen_rows(im.crop((0, 0, im.width, im.height // 2)))   # the code is never lower
+    if _below_code(rows) is None:
+        return False
+    below = _below_code(_screen_rows(im)) or []
+    seq = _seq_of(below)
+    return bool(_passenger_cards(seq)) or _fee_card_closed(seq) or any(PAGE_FOOT.search(t) for _y, _x, t in below)
+
+
 def content_ratio(a, white=245, frac=0.003):
     """Width over height of what is actually drawn, ignoring a white mat around it.
 
@@ -553,6 +610,7 @@ def inspect(source):
             "theme": theme_of(a),
             "numbers": [], "seq": [], "cut_top": None}
     big_end = None          # where the green figure ends, so a top half can be read below it
+    at = None               # how far down the picture that figure sits
     tall = im.width / im.height < 0.36
     if tall or im.width / im.height > JOINED_MIN or content_ratio(a) > JOINED_MIN:
         # 'long' means 'this picture is a whole trip already — move it, do not look for a
@@ -590,7 +648,8 @@ def inspect(source):
         priced = [t for t in big if (read[t][0] or 0) >= MIN_AMOUNT]
         y0, y1 = max(priced, key=lambda t: t[1]) if priced else max(big, key=lambda t: t[1] - t[0])
         info["amount"], info["alts"] = read[(y0, y1)]
-        if (y0 + y1) / 2 > im.height * 0.4:
+        at = (y0 + y1) / 2 / im.height
+        if at > 0.4:
             info["role"] = "top"                             # route + map above, amount below
             info["cut_top"] = date_bar_cut(im)
             big_end = y1
@@ -628,6 +687,13 @@ def inspect(source):
                 info["cut_top"] = date_bar_cut(im)
                 big_end = y1
         info["numbers"], info["seq"] = _all_numbers(im)
+    # A half opens on its fare card or ends on its figure. A figure between the two has the route
+    # above it and the breakdown below, and a picture longer than a screen is no single screen:
+    # only those are read again for what they open and end with.
+    if (info["role"] != "long" and not tall
+            and (im.width / im.height < SCREEN_MIN or at is not None and TALL_BOTTOM_MAX < at <= 0.4)
+            and whole_trip(_screen_rows(im))):
+        info.update(role="long", amount=None, alts=[], numbers=[], seq=[], cut_top=None)
     if info["amount"] is not None and info["amount"] < MIN_AMOUNT:
         # ฿4, ฿8 … are never a fare: the OCR dropped digits (or read the bonus line). Treated
         # as unreadable, so two such misreads can never be glued together as a "฿4 trip".
