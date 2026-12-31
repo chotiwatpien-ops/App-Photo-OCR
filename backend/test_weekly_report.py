@@ -85,7 +85,7 @@ for _ in range(4):
     trip(car, R, status="duplicate", committed=0, booking_code="A-AGAIN")
 trip(car, R, status="voided", committed=0)
 db.record_pool_run("move", "Week 7-13 Dec", {}, "", {"started_at": "2026-12-10 00:00:00", "albums": [
-    {"week": "Week 7-13 Dec", "album": A, "leftovers": [{"file": "a_0.jpg"}, {"file": "b_0.jpg"}, {"file": "c_0.jpg"}]},
+    {"week": "Week 7-13 Dec", "album": A, "leftovers": [{"file": "a_0.jpg"}, {"file": "b_0.jpg"}, {"file": "c_0.jpg", "whole": True}]},
     {"week": "Week 7-13 Dec", "album": R, "leftovers": [{"file": "r_0.jpg"}, {"file": "s_0.jpg"}]}]})
 
 rep = accounting.weekly(accounting.build(*W))
@@ -116,5 +116,8 @@ check("เป้าต่อชนิดรถมากับรายงาน"
 api = main.weekly_report(week=W[0])
 check("หน้าเว็บได้ข้อมูลเดียวกัน พร้อมรายการสัปดาห์ให้เลือก",
       api["total"] == rep["total"] and any(w["date_from"] == W[0] for w in api["weeks"]), api.get("weeks"))
+
+check("❗ รูปค้างที่ข้อมูลครบทั้งเที่ยว ขึ้นเตือนพร้อมชื่ออัลบั้มและจำนวนรูป",
+      api.get("whole_left") == [{"album": A, "pictures": 1}], api.get("whole_left"))
 
 sys.exit(0 if ok else 1)
